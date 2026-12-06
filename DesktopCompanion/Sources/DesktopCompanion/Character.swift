@@ -75,6 +75,10 @@ protocol CompanionRig: AnyObject {
     var walksWhenMoving: Bool { get }
     func startWalk(toLeft: Bool)
     func endWalk(toLeft: Bool)
+    /// Walking off the screen when sent away / back on when called. Characters that can't walk fade instead.
+    var canTravelWalk: Bool { get }
+    func startTravelWalk(toLeft: Bool)
+    func endTravelWalk(toLeft: Bool)
     func sit()
     func standUp()
     func startFalling()
@@ -103,6 +107,9 @@ protocol CompanionRig: AnyObject {
 }
 
 extension CompanionRig {
+    var canTravelWalk: Bool { walksWhenMoving }
+    func startTravelWalk(toLeft: Bool) { startWalk(toLeft: toLeft) }
+    func endTravelWalk(toLeft: Bool) { endWalk(toLeft: toLeft) }
     func setLife(_ new: Life) { setLife(new, instant: false) }
     func react(to part: BodyPart, intensity: Int) { setMood(part.mood(intensity: intensity)) }
     func reactToPet() { setMood(.happy) }

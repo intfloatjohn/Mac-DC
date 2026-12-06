@@ -158,6 +158,13 @@ final class SpineCharacter {
         return spAnimationState_addAnimationByName(state, track, name, loop ? 1 : 0, delay)
     }
 
+    /// Name of the animation playing on a track, nil if the track is empty (or mixing out to empty).
+    func current(track: Int32) -> String? {
+        guard let e = spAnimationState_getCurrent(state, track), let a = e.pointee.animation, let n = a.pointee.name else { return nil }
+        let name = String(cString: n)
+        return name == "<empty>" ? nil : name
+    }
+
     func clear(track: Int32, mix: Float = 0.2) {
         _ = spAnimationState_setEmptyAnimation(state, track, mix)
     }

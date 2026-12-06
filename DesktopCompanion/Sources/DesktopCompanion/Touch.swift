@@ -82,6 +82,9 @@ enum ReactionLines {
 
     static let pet = ["Mmm~ that's nice...", "Ehehe, more~", "I could get used to this.", "Head pats are the best~"]
     static let rub = ["Hey, you're messing up my hair~", "Ehehe, stop it, that tickles!", "Rub rub rub~"]
+    static let goodbye = ["Okay, I'll go for a little walk. Call me if you need me~", "See you soon!",
+                          "I'll be nearby. Just call~", "Taking a break! Bye-bye~"]
+    static let comeBack = ["You called? I'm here~", "I'm back!", "Hi again~ did you miss me?", "Here I am! What's up?"]
     static let sleepMumble = ["Mm... five more minutes...", "Zzz...", "Mnn... cake...", "...nn?"]
     static let wakeUp = ["Huh? You woke me up...", "Fwaah... what is it?", "Mm... I'm awake, I'm awake..."]
     static let chatInvite = ["Want to talk for a bit?", "Hm? You want my attention? Go on, I'm listening~",

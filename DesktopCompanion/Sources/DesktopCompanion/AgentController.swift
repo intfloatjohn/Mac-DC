@@ -215,22 +215,31 @@ final class AgentController {
 
     // MARK: Chat loop
 
+    /// True while answering something that may call her back when she was sent away: a message from the user or a
+    /// reminder (not check-ins, greetings or window reactions).
+    private(set) var turnSummons = false
+    private var pendingSummons = false
+
     /// Sends a user message. Messages that arrive while the agent is busy are queued and folded into its next step.
-    /// `silentOnError` suppresses the "couldn't reach the model" bubble (used for the launch greeting).
+    /// `silentOnError` suppresses the "couldn't reach the model" bubble (used for the launch greeting);
+    /// `summons`: its replies may call her back if she was sent away.
     @discardableResult
-    func send(_ userText: String, silentOnError: Bool = false, dropIfNoop: Bool = false) async -> Bool {
+    func send(_ userText: String, silentOnError: Bool = false, dropIfNoop: Bool = false, summons: Bool = false) async -> Bool {
         guard let actions else { return false }
         pending.append(userText)
+        if summons { pendingSummons = true }
         guard !busy else { return true }      // folded into the running turn
         busy = true
+        turnSummons = false
         actions.agentBusy(true)
-        defer { busy = false; actions.agentBusy(false) }
+        defer { busy = false; turnSummons = false; actions.agentBusy(false) }
 
         let startIndex = history.count
         do {
             var rounds = 0
             while rounds < Settings.shared.maxSteps {
                 if !pending.isEmpty {
+                    if pendingSummons { turnSummons = true; pendingSummons = false }
                     for m in pending { history.append(["role": "user", "content": m]) }
                     pending.removeAll()
                 }
@@ -349,7 +358,7 @@ final class AgentController {
                 try? await Task.sleep(nanoseconds: UInt64(minutes * 60 * 1e9))
                 guard !Task.isCancelled, let self else { return }
                 self.reminders[id] = nil
-                await self.send("[Reminder you set has fired: \"\(note)\". It is now \(Self.timeDescription()). Tell the user.]")
+                await self.send("[Reminder you set has fired: \"\(note)\". It is now \(Self.timeDescription()). Tell the user.]", summons: true)
             }
             return "Reminder set for \(Self.timeDescription(Date().addingTimeInterval(minutes * 60)))."
         case "move_to":

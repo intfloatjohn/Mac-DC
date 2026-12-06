@@ -1,5 +1,6 @@
 import AppKit
 import Metal
+import Carbon.HIToolbox
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
@@ -15,6 +16,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
     private var statusItem: NSStatusItem!
     private var topItem: NSMenuItem!
     private var perchItem: NSMenuItem!
+    private var awayItem: NSMenuItem!
+    private var callHotKey: GlobalHotKey?
+    /// Things waiting for her to come back (a call that arrived while she was still walking off).
+    private var onReturn: [() -> Void] = []
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard let device else { fatalAlert("This Mac has no Metal device."); return }
@@ -95,7 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 if key == "character" { self.switchCharacter() }
-                if key == "persona", let n = Persona.name(in: self.persona) { self.routines.characterName = n }
+                if key == "persona", let n = Persona.name(in: self.persona) { self.routines.characterName = n; self.updateAwayItem() }
                 if key == "posture" || key == "*" {
                     self.window.director.applyPosture(Settings.shared.posture(for: Settings.shared.character))
                     self.window.updateSeatGuide()
@@ -112,11 +117,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
             if self.routines.life != .awake { self.routines.setManual(.awake) }
             // If the companion is waiting for an answer, a chat message is the answer.
             if self.askContinuation != nil { self.resolveAsk(text, fromChat: true) }
-            else { Task { @MainActor in await self.agent.send(text) } }
+            else { Task { @MainActor in await self.agent.send(text, summons: true) } }
         }
 
         buildStatusItem()
         routines.start()
+        callHotKey = GlobalHotKey(keyCode: kVK_ANSI_C, modifiers: controlKey | optionKey) { [weak self] in self?.toggleAway() }
+        if callHotKey == nil { print("⌃⌥C is taken by another app; use the menu to call or send away.") }
         let env = ProcessInfo.processInfo.environment   // test hooks
         if let tab = env["COMPANION_SETTINGS"] { openSettings(); settingsWindow?.selectTab(Int(tab) ?? 0) }
         if env["COMPANION_SCALE_DEMO"] != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { Settings.shared.scale = 0.6 } }
@@ -124,6 +131,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
             DispatchQueue.main.asyncAfter(deadline: .now() + 4) { print("CONTEXT:\n" + self.agentContext + "\nWINDOW: " + self.activeWindowDescription()); fflush(stdout) }
         }
         if let id = env["COMPANION_SWITCH_TO"] { DispatchQueue.main.asyncAfter(deadline: .now() + 20) { Settings.shared.character = id } }
+        if let plan = env["COMPANION_AWAY_SCRIPT"] {   // e.g. "5:toggle,14:toggle,20:chat" — test hook
+            for step in plan.split(separator: ",") {
+                let p = step.split(separator: ":").map(String.init)
+                guard p.count == 2, let t = Double(p[0]) else { continue }
+                DispatchQueue.main.asyncAfter(deadline: .now() + t) {
+                    switch p[1] {
+                    case "chat": self.openChat()
+                    case "say": self.say("Reminder: stretch your legs!", mood: .happy)
+                    default: self.toggleAway()
+                    }
+                    print("AWAY \(p[1]) away=\(self.routines.away) frame=\(self.window.frame.origin) visible=\(self.window.isVisible)"); fflush(stdout)
+                }
+            }
+        }
         if env["COMPANION_POSTURE_PREVIEW"] != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.setPosturePreview(true) } }
         if let plan = env["COMPANION_SCALE_AT"] {   // e.g. "18:0.6,28:1.4" — seconds:scale
             for step in plan.split(separator: ",") {
@@ -193,7 +214,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
             if routines.posturePreview { setPosturePreview(false) }
             routines.reapplyLife()
             settingsWindow?.refresh()
-            window.say("Hi! I'm \(displayName(for: kit)) now.", mood: .happy)
+            updateAwayItem()
+            let hello = "Hi! I'm \(displayName(for: kit)) now."
+            callBack(greet: false) { [weak self] in self?.window.say(hello, mood: .happy) }
         } catch {
             notice("Could not load that character.\n\(error)")
         }
@@ -252,6 +275,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
         statusItem.button?.title = "✦"
 
         let menu = NSMenu()
+        awayItem = item("Send Away", #selector(toggleAway), "c")
+        awayItem.keyEquivalentModifierMask = [.control, .option]
+        menu.addItem(awayItem)
+        menu.addItem(.separator())
         menu.addItem(item("Chat", #selector(openChat), "t"))
         menu.addItem(item("Chat History…", #selector(openChatHistory), ""))
         topItem = item("Always on Top", #selector(toggleTop), "")
@@ -294,7 +321,70 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
         return i
     }
 
-    @objc private func openChat() { openBubbleChat(ReactionLines.chatInvite.randomElement()!) }
+    @objc private func openChat() { callBack(greet: false) { [weak self] in self?.openBubbleChat(ReactionLines.chatInvite.randomElement()!) } }
+
+    // MARK: Call / send away
+
+    /// ⌃⌥C or the menu: sends her off the screen, or calls her back.
+    @objc private func toggleAway() {
+        if window.isAway || routines.away { callBack(greet: true) } else { sendAway() }
+    }
+
+    /// Says goodbye and walks off the nearer side of the screen (fades out if asleep, resting or on a window).
+    /// While away nothing runs: no rendering, wandering, perching, window reactions or check-ins.
+    private func sendAway() {
+        guard !routines.away, !window.isTravelling else { return }
+        if askContinuation != nil { resolveAsk(nil, fromChat: false) }
+        if window.isChatting { window.endChat() }
+        let perched = routines.perch.isActive
+        let home = perched ? window.floorOrigin : nil        // the window she sat on may be gone when she returns
+        routines.away = true
+        routines.perch.cancel(pauseFor: 5)
+        updateAwayItem()
+        let awake = routines.life == .awake
+        let go = { [weak self] in
+            guard let self else { return }
+            self.window.leave(walk: awake && !perched, home: home) { [weak self] in
+                guard let self else { return }
+                if !self.onReturn.isEmpty { self.callBack(greet: false) }
+            }
+        }
+        if awake {
+            let line = ReactionLines.goodbye.randomElement()!
+            window.say(line, mood: .happy)
+            chat.append("Companion", line)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6, execute: go)
+        } else {
+            go()
+        }
+    }
+
+    /// Brings her back where she left (walking in from that side), then runs `then`.
+    /// `greet`: say hello when she arrives (not when she comes back to say something anyway).
+    private func callBack(greet: Bool, then: (() -> Void)? = nil) {
+        guard routines.away else { then?(); return }
+        if let then { onReturn.append(then) }
+        if greet { onReturn.insert({ [weak self] in
+            guard let self, self.routines.life == .awake else { return }
+            let line = ReactionLines.comeBack.randomElement()!
+            self.window.say(line, mood: .happy)
+            self.chat.append("Companion", line)
+        }, at: 0) }
+        guard window.isAway, !window.isTravelling else { return }   // still walking off: comes back when gone
+        window.arrive(walk: routines.life == .awake) { [weak self] in
+            guard let self else { return }
+            self.routines.away = false
+            self.routines.perch.cancel(pauseFor: 30)
+            self.updateAwayItem()
+            let pending = self.onReturn
+            self.onReturn.removeAll()
+            pending.forEach { $0() }
+        }
+    }
+
+    private func updateAwayItem() {
+        awayItem?.title = routines.away ? "Call \(routines.characterName)" : "Send Away"
+    }
     @objc private func openChatHistory() { chat.present() }
 
     /// Daily chat in the speech bubble: you type in the bubble, her replies appear in it.
@@ -305,7 +395,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
             guard let self else { return }
             self.routines.noteInteraction()
             self.chat.append("You", text)
-            Task { @MainActor in await self.agent.send(text) }
+            Task { @MainActor in await self.agent.send(text, summons: true) }
         }
     }
     @objc private func toggleTop() { Settings.shared.alwaysOnTop.toggle(); topItem.state = Settings.shared.alwaysOnTop ? .on : .off }
@@ -343,9 +433,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
     // MARK: CompanionActions
 
     func say(_ text: String, mood: Mood) {
-        if routines.life == .sleeping { routines.setManual(.awake) }
-        window.say(text, mood: mood)
         chat.append("Companion", text)
+        // Away: only answers to the user and reminders bring her back; anything else just goes into the chat history.
+        if routines.away && !agent.turnSummons { return }
+        // Something to say while she is away (a reminder, a chat reply): she comes back to say it.
+        callBack(greet: false) { [weak self] in
+            guard let self else { return }
+            if self.routines.life == .sleeping { self.routines.setManual(.awake) }
+            self.window.say(text, mood: mood)
+        }
     }
 
     func move(to position: String) -> String {
@@ -364,6 +460,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
 
     func ask(_ question: String, choices: [String], placeholder: String?, mood: Mood, timeout: TimeInterval) async -> String? {
         if askContinuation != nil { resolveAsk(nil, fromChat: false) }
+        if routines.away && !agent.turnSummons { return nil }
+        if routines.away { await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in callBack(greet: false) { c.resume() } } }
         if routines.life == .sleeping { routines.setManual(.awake) }
         chat.append("Companion", question + (choices.isEmpty ? "" : "  [\(choices.joined(separator: " / "))]"))
         askID += 1

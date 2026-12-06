@@ -184,6 +184,8 @@ if let i = CommandLine.arguments.firstIndex(of: "--snapshot-character") {
                 case "rest": kit.rig.setLife(.resting, instant: true)
                 case "dusk": kit.rig.tint = Daylight.tint(minutes: 18 * 60 + 30, sunrise: 390, sunset: 1110, strength: 1)
                 case "look": kit.rig.attach(renderer: kit.renderer, host: lookHost)
+                case "leave": kit.rig.startTravelWalk(toLeft: true)      // walking off screen (call / send away)
+                case "arrive": kit.rig.endTravelWalk(toLeft: false)
                 default: print("play:", kit.rig.play(action))
                 }
             }

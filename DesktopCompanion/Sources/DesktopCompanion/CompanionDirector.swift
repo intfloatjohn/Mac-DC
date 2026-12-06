@@ -120,6 +120,12 @@ final class CompanionDirector: CompanionRig {
             talkRemaining -= dt
             if talkRemaining <= 0 { character.clear(track: 2, mix: 0.15) }
         }
+        // Her expressions, talking mouth and blink are drawn for the front-facing head: during the side-view walks
+        // they would float in mid-air, so those tracks stay empty while she walks.
+        if isWalking {
+            talkRemaining = 0
+            for t: Int32 in 1...3 where character.current(track: t) != nil { character.clear(track: t, mix: 0.1) }
+        }
         let talking = talkRemaining > 0
         if mood != .idle && mood != .speaking && !talking {
             expressionAge += dt
@@ -416,4 +422,28 @@ final class CompanionDirector: CompanionRig {
     var walksWhenMoving: Bool { false }
     func startWalk(toLeft: Bool) {}
     func endWalk(toLeft: Bool) {}
+
+    // Her walks are for leaving and coming back: sent away she walks off the screen, called she walks back in
+    // and turns to the front (the "walkend" animations).
+    var canTravelWalk: Bool { life == .awake }
+    func startTravelWalk(toLeft: Bool) {
+        guard life == .awake else { return }
+        stopTalking()
+        isWalking = true
+        character.set(toLeft ? "left_casual_walk" : "right_casual_walk", track: 0, loop: true, mix: 0.25)
+    }
+    func endTravelWalk(toLeft: Bool) {
+        isWalking = false
+        idleClock = 0
+        guard life == .awake else { return }
+        let end = toLeft ? "left_casual_walkend" : "right_casual_walkend"
+        character.set(end, track: 0, loop: false, mix: 0.2)
+        character.queue(idleName, track: 0, loop: true)
+        mood = .idle
+        // Blink again once she has turned to the front.
+        after(character.duration(of: end) * 0.8) { [weak self] in
+            guard let self, self.life == .awake, !self.isWalking else { return }
+            self.character.set("emoji_front_blink", track: 3, loop: true, mix: 0.2)
+        }
+    }
 }

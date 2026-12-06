@@ -389,10 +389,110 @@ final class CompanionWindow: NSWindow {
     }
 
     private func updateClickThrough() {
+        if isAway || isTravelling { if !ignoresMouseEvents { ignoresMouseEvents = true }; return }
         let p = convertPoint(fromScreen: NSEvent.mouseLocation)
         let onBubble = false   // the bubble has its own window and takes its own clicks
         let hit = onBubble || characterView.isOnCharacter(p)
         if ignoresMouseEvents == hit { ignoresMouseEvents = !hit }
+    }
+
+    // MARK: Away (sent off / called back)
+
+    /// Off screen: the window is hidden and rendering is paused.
+    private(set) var isAway = false
+    /// Walking (or fading) off or back on.
+    private(set) var isTravelling = false
+    private var homeOrigin: NSPoint?
+    private var leftToLeft = false
+
+    /// Walks off the nearer side of the screen (or fades out if she can't walk now), then hides.
+    /// `home` is where she comes back to (defaults to where she is now).
+    func leave(walk: Bool, home: NSPoint? = nil, completion: (() -> Void)? = nil) {
+        guard !isAway, !isTravelling else { return }
+        isTravelling = true
+        ignoresMouseEvents = true
+        bubble.hide()
+        homeOrigin = home ?? frame.origin
+        let v = visibleFrame
+        let toLeft = frame.midX - v.minX < v.maxX - frame.midX
+        leftToLeft = toLeft
+        let finish = { [weak self] in
+            guard let self else { return }
+            self.orderOut(nil)
+            self.characterView.isPaused = true
+            if walk { self.director.endTravelWalk(toLeft: toLeft) }
+            self.isAway = true
+            self.isTravelling = false
+            completion?()
+        }
+        guard walk, director.canTravelWalk else {
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.6
+                animator().alphaValue = 0
+            }, completionHandler: finish)
+            return
+        }
+        let target = NSPoint(x: toLeft ? v.minX - frame.width : v.maxX, y: frame.origin.y)
+        let duration = travelDuration(abs(target.x - frame.origin.x))
+        director.startTravelWalk(toLeft: toLeft)
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = duration
+            ctx.timingFunction = CAMediaTimingFunction(name: .linear)
+            animator().setFrame(NSRect(origin: target, size: frame.size), display: true)
+        }, completionHandler: finish)
+        // Fade during the last stretch, so she doesn't pop up on a neighbouring display.
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration * 0.75) { [weak self] in
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = duration * 0.25
+                self?.animator().alphaValue = 0
+            }
+        }
+    }
+
+    /// Comes back to where she left (kept on screen): walks in from the side she left by, or fades in.
+    func arrive(walk: Bool, completion: (() -> Void)? = nil) {
+        guard isAway, !isTravelling else { completion?(); return }
+        isTravelling = true
+        characterView.isPaused = false
+        setFrameOrigin(homeOrigin ?? frame.origin)
+        let home = clamped(homeOrigin ?? frame.origin)
+        let v = visibleFrame
+        let finish = { [weak self] in
+            guard let self else { return }
+            self.isAway = false
+            self.isTravelling = false
+            self.updateClickThrough()
+            completion?()
+        }
+        guard walk, director.canTravelWalk else {
+            setFrameOrigin(home)
+            alphaValue = 0
+            orderFrontRegardless()
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.6
+                animator().alphaValue = 1
+            }, completionHandler: finish)
+            return
+        }
+        let fromLeft = leftToLeft
+        setFrameOrigin(NSPoint(x: fromLeft ? v.minX - frame.width : v.maxX, y: home.y))
+        alphaValue = 1
+        orderFrontRegardless()
+        let duration = travelDuration(abs(home.x - frame.origin.x))
+        director.startTravelWalk(toLeft: !fromLeft)
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = duration
+            ctx.timingFunction = CAMediaTimingFunction(name: .linear)
+            animator().setFrame(NSRect(origin: home, size: frame.size), display: true)
+        }, completionHandler: { [weak self] in
+            self?.director.endTravelWalk(toLeft: !fromLeft)
+            finish()
+        })
+    }
+
+    /// Walking pace, sped up for long distances so it never takes more than about 4 s.
+    private func travelDuration(_ distance: CGFloat) -> TimeInterval {
+        Double(distance / max(260, distance / 4))
     }
 
     // MARK: Positioning

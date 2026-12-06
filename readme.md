@@ -21,7 +21,7 @@ On first launch, with no character installed, the app offers to:
 - **Download Live2D…**: fetches Live2D's Cubism SDK for Native from live2d.com after you accept Live2D's licenses, installs the free sample characters, then rebuilds and restarts itself with Live2D enabled (1–3 minutes). The same thing from the terminal: `scripts/setup-live2d.sh` (it downloads, installs and rebuilds).
 - **Import Model…**: pick a Spine 4.2 skeleton or a Live2D `.model3.json`.
 
-The app lives in the menu bar (✦): chat, chat history, settings, import, sleep/rest, quit.
+The app lives in the menu bar (✦): send away / call, chat, chat history, settings, import, sleep/rest, quit.
 
 ### Build a Mac app (Mac-DC.app)
 
@@ -89,8 +89,9 @@ Both download `CubismSdkForNative-5-r.4.1.zip` from live2d.com, verify its SHA-2
 - **Touch**: tap different body parts (head, face, chest, hands, skirt, legs) for different reactions; hold on the head for a head pat, swipe back and forth on it for a head rub; drag her to carry her around: she dangles while carried and falls when you let go (keeping your throw), landing with a stumble; catch her mid-air by clicking. Repeated pokes escalate from shy to annoyed, and the third quick click brings up a line of small talk (written by your AI model) or opens the chat bubble. While she sleeps, a click makes her mumble, three quick clicks wake her, and she dozes off again a few minutes after you stop.
 - **Air physics**: hair and clothes trail, stream and settle as she is carried, thrown or falls (the window's motion drives the Spine physics constraints / Live2D physics). **Air thickness** (Settings → Behavior) sets how fast she falls and how quickly hair and dress settle; **Hair & dress reaction** sets how strongly they respond to being moved.
 - **Chat in the bubble**: the input box sits inside her speech bubble and her replies appear there, like a daily chat; it stays open until you press ✕ or Esc or go quiet for two minutes (menu bar → Chat, ⌘T). The full log is in Chat History.
+- **Send away / call** (⌃⌥C anywhere, or menu bar → Send Away / Call): she says goodbye and walks off the nearer side of the screen (Lilith in her side-view walk; characters without a walk, or asleep, resting or on a window, fade out). While she is away nothing runs: no rendering, wandering, check-ins or window reactions. Called back, she walks in from the side she left by to where she was and says hello. Your chat messages and reminders also bring her back; her own check-ins and greetings don't (they only go into Chat History).
 - **Proactive loop**: checks in on an interval you choose and stays silent when there's nothing natural to say.
-- **Life**: idle fidgets, wandering, click reactions; Lilith moves by fading out and reappearing (her walk animations belong to her hide routine), imported Spine models use their `walk` animation, Live2D models waddle; sleep and rest hours; daylight tint (warm at dawn/dusk, blue at night).
+- **Life**: idle fidgets, wandering, click reactions; Lilith moves by fading out and reappearing (her walk animations are kept for leaving and coming back), imported Spine models use their `walk` animation, Live2D models waddle; sleep and rest hours; daylight tint (warm at dawn/dusk, blue at night).
 - **Sitting on windows** (Lilith): appears on the front window's top edge, rides along when you move it, hops to the next window, falls off if it closes. Live2D and imported Spine characters stay on the desktop.
 - **Awareness** (off by default): sees the frontmost app (optionally the window title) and can comment when you switch apps; ignore list. When on, that information is sent to your AI model.
 

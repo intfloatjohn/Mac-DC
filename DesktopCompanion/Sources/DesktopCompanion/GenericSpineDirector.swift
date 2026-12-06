@@ -120,6 +120,8 @@ final class GenericSpineDirector: CompanionRig {
     var canPerch: Bool { false }
     var figureRect: CGRect { awakeRect }
     var walksWhenMoving: Bool { true }
+    /// Walks off/on screen only with a real walk animation (otherwise she would slide).
+    var canTravelWalk: Bool { life == .awake && (walk != nil || walkLeft != nil || walkRight != nil) }
     var effectivePosture: Posture { Posture() }
     func applyPosture(_ p: Posture) {}
 

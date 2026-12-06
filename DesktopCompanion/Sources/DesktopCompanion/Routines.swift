@@ -79,6 +79,8 @@ final class Routines {
     private var canMove: Bool { canAct && !perch.isActive && !posturePreview }
     /// True while the Settings posture preview has her sitting in place.
     var posturePreview = false
+    /// Sent away (off screen): no perching, wandering, window reactions or check-ins until she is called back.
+    var away = false
 
     private func tick() {
         heartbeat += 1
@@ -105,6 +107,8 @@ final class Routines {
             window.director.tint = (1, 1, 1)
         }
 
+        if away { return }
+
         // 2b. sitting on windows
         perch.tick(enabled: s.perch && !posturePreview, allowed: life == .awake)
 
@@ -129,6 +133,7 @@ final class Routines {
         let old = life
         life = new
         if instant { window.director.setLife(new, instant: true); window.clampToScreen(animated: false); return }
+        if away { window.director.setLife(new, instant: true); return }   // off screen: no good-night line, no greeting
         if perch.isActive {                      // come down from the window first; the next tick retries
             perch.release(fall: true)
             life = old
