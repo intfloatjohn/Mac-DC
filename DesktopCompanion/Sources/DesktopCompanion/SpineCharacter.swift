@@ -98,13 +98,21 @@ final class SpineCharacter {
     /// Tells the physics constraints the skeleton moved (so hair/dress trail behind), adds wind against the motion
     /// and lift while falling, and scales damping with air thickness (0.5 = as authored).
     func applyWorldMotion(dx: Float, dy: Float, vx: Float, vy: Float, air: Float) {
-        if dx != 0 || dy != 0 { spSkeleton_physicsTranslate(skeleton, dx, dy) }
+        // Dragging moves her several body-heights per second, far faster than she could really move, so the physics
+        // only gets a scaled-down, capped share of the motion; otherwise hair and dress whip around.
+        let r = Float(Settings.shared.swing)            // "Hair & dress reaction" (0.5 = default)
+        let share: Float = 0.6 * r, maxStep: Float = 50 * r
+        let tx = max(-maxStep, min(maxStep, dx * share)), ty = max(-maxStep, min(maxStep, dy * share))
+        if tx != 0 || ty != 0 { spSkeleton_physicsTranslate(skeleton, tx, ty) }
         let n = Int(skeleton.pointee.physicsConstraintsCount)
         guard n > 0, let list = skeleton.pointee.physicsConstraints else { return }
-        let exponent = 0.4 + 1.2 * air
-        let drag = 0.04 * air                            // how hard the air pushes per unit of speed
-        let wind = max(-600, min(600, -vx * drag))
-        let lift = max(-600, min(600, vy * drag))
+        // Damping: as authored when still (air 0.5); thicker air damps more, and fast motion adds damping so the
+        // hair and dress settle instead of flapping.
+        let motion = min(1, (vx * vx + vy * vy).squareRoot() / 4000)
+        let exponent = 0.4 + 1.2 * air + 1.2 * motion * (0.5 + air)
+        let drag = 0.02 * air * r                        // how hard the air pushes per unit of speed
+        let wind = max(-120, min(120, -vx * drag))
+        let lift = max(-120, min(120, vy * drag))
         for i in 0..<n {
             guard let c = list[i] else { continue }
             let d = c.pointee.data.pointee

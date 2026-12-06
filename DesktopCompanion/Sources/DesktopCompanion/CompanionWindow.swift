@@ -129,11 +129,12 @@ final class CompanionWindow: NSWindow {
         var d = CGVector(dx: o.x - last.x, dy: o.y - last.y)
         // Fades/teleports and screen jumps are not motion through air.
         if alphaValue < 0.5 || hypot(d.dx, d.dy) > 400 { d = .zero; velocity = .zero }
-        let k: CGFloat = 0.35
+        // Smooth over ~1/10 s: mouse drags arrive unevenly and raw per-frame jumps would jolt the physics.
+        let k = 1 - exp(-dt * 10)
         velocity = CGVector(dx: velocity.dx + (d.dx / dt - velocity.dx) * k, dy: velocity.dy + (d.dy / dt - velocity.dy) * k)
         let s = CGFloat(characterView.renderer.camera.scale)
         guard s > 0 else { return }
-        director.worldMotion(dx: d.dx / s, dy: d.dy / s, vx: velocity.dx / s, vy: velocity.dy / s, air: air)
+        director.worldMotion(dx: velocity.dx * dt / s, dy: velocity.dy * dt / s, vx: velocity.dx / s, vy: velocity.dy / s, air: air)
     }
 
     /// Picked up by the mouse.

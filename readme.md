@@ -74,7 +74,7 @@ Both download `CubismSdkForNative-5-r.4.1.zip` from live2d.com, verify its SHA-2
 - **Rendering**: own Metal renderers on the official runtimes: [spine-c 4.2](https://github.com/EsotericSoftware/spine-runtimes) (meshes, clipping, blend modes, physics) and the Cubism Core + Framework (render order, clipping and inverted masks, multiply/screen colours, blend modes). Transparent click-through window: only the character itself takes clicks.
 - **AI agent** with tools: `say` (paced dialogue with moods), `ask_user` (input box and choice buttons in the bubble), `pause`, `hide_bubble`, `get_time`, `set_reminder`, `get_active_window`, `move_to` (moves there), `play_animation` / `list_animations`, music, and `run_command` (only after you approve the exact command). It always knows the date and time, its own state and schedule.
 - **Touch**: tap different body parts (head, face, chest, hands, skirt, legs) for different reactions; hold on the head for a head pat, swipe back and forth on it for a head rub; drag her to carry her around: she dangles while carried and falls when you let go (keeping your throw), landing with a stumble; catch her mid-air by clicking. Repeated pokes escalate from shy to annoyed, and the third quick click brings up a line of small talk (written by your AI model) or opens the chat bubble. While she sleeps, a click makes her mumble, three quick clicks wake her, and she dozes off again a few minutes after you stop.
-- **Air physics**: hair and clothes trail, stream and settle as she is carried, thrown or falls (the window's motion drives the Spine physics constraints / Live2D physics). **Air thickness** (Settings → Behavior) sets how fast she falls and how much the air catches her hair and dress.
+- **Air physics**: hair and clothes trail, stream and settle as she is carried, thrown or falls (the window's motion drives the Spine physics constraints / Live2D physics). **Air thickness** (Settings → Behavior) sets how fast she falls and how quickly hair and dress settle; **Hair & dress reaction** sets how strongly they respond to being moved.
 - **Chat in the bubble**: the input box sits inside her speech bubble and her replies appear there, like a daily chat; it stays open until you press ✕ or Esc or go quiet for two minutes (menu bar → Chat, ⌘T). The full log is in Chat History.
 - **Proactive loop**: checks in on an interval you choose and stays silent when there's nothing natural to say.
 - **Life**: idle fidgets, wandering, click reactions; Lilith moves by fading out and reappearing (her walk animations belong to her hide routine), imported Spine models use their `walk` animation, Live2D models waddle; sleep and rest hours; daylight tint (warm at dawn/dusk, blue at night).
@@ -89,7 +89,7 @@ Both download `CubismSdkForNative-5-r.4.1.zip` from live2d.com, verify its SHA-2
 | Posture | Lilith's seat height on windows, with a live preview and window-edge guide |
 | AI Model | Provider presets, base URL, model (with Fetch models), API key, Save, Test connection |
 | Agent | Check-in interval (off / 5–120 min), max tool steps per turn, greet on launch, check in now |
-| Behavior | Idle fidgets, click reactions, sit on windows, air thickness, wandering |
+| Behavior | Idle fidgets, click reactions, sit on windows, air thickness, hair & dress reaction, wandering |
 | Schedule | Sleep hours, rest hours, daylight tint (sunrise/sunset, strength), wake/rest/sleep now |
 | Awareness | Active app / window title, reactions with cooldown, ignore list |
 

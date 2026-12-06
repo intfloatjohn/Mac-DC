@@ -201,10 +201,11 @@ final class Live2DDirector: CompanionRig {
 
     func worldMotion(dx: CGFloat, dy: CGFloat, vx: CGFloat, vy: CGFloat, air: CGFloat) {
         // Speeds in model units/s; Live2D models are ~1–2 units tall, so ~3 units/s is a brisk drag.
-        let k = Float(air) * 2
-        l2d_set_physics_wind(m, max(-3, min(3, -Float(vx) * 1.0 * k)), max(-3, min(3, -Float(vy) * 1.0 * k)))
-        swayX += (max(-1, min(1, -Float(vx) * 0.45)) - swayX) * 0.2
-        swayY += (max(-1, min(1, -Float(vy) * 0.45)) - swayY) * 0.2
+        let k = Float(air) * 4 * Float(Settings.shared.swing)
+        l2d_set_physics_wind(m, max(-3, min(3, -Float(vx) * 0.4 * k)), max(-3, min(3, -Float(vy) * 0.4 * k)))
+        let r = Float(Settings.shared.swing) * 2
+        swayX += (max(-0.6, min(0.6, -Float(vx) * 0.25 * r)) - swayX) * 0.08
+        swayY += (max(-0.6, min(0.6, -Float(vy) * 0.25 * r)) - swayY) * 0.08
     }
 
     func startDragged() { falling = true; stopTalking() }

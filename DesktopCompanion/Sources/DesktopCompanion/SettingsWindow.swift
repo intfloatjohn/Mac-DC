@@ -364,6 +364,8 @@ final class SettingsWindow: NSWindow, NSTextFieldDelegate {
             [label("Windows"), check("Sit on top of my windows", s.perch) { Settings.shared.perch = $0 }],
             [label("Air thickness"), slider(0, 100, s.airThickness * 100, step: 5, format: { v in
                 v <= 15 ? "thin (\(Int(v))%)" : v >= 85 ? "thick (\(Int(v))%)" : "\(Int(v))%" }) { Settings.shared.airThickness = $0 / 100 }],
+            [label("Hair & dress reaction"), slider(0, 100, s.swing * 100, step: 5, format: { v in
+                v == 0 ? "off" : v <= 30 ? "gentle (\(Int(v))%)" : v >= 75 ? "lively (\(Int(v))%)" : "\(Int(v))%" }) { Settings.shared.swing = $0 / 100 }],
             [label("Wandering"), check("Walk to a random spot now and then", s.wander) { Settings.shared.wander = $0 }],
             [label("Wander every"), slider(1, 60, s.wanderMinutes, step: 1, format: { "\(Int($0)) min" }) { Settings.shared.wanderMinutes = $0 }],
         ], note: "Air thickness: how she moves through the air when you drag or drop her: thin air = fast falls and bouncy hair and dress, thick air = slow, floaty falls and hair that settles quickly. Sitting on windows: Lilith only (Live2D characters stay on the desktop). She sits on the top edge of the frontmost window, rides along when you move it, hops to the next window when you switch, and falls if it closes. Dragging her or using Move to Corner makes her stay off windows for a couple of minutes. Fidgets, wandering and perching only happen while she's awake.")
