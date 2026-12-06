@@ -34,7 +34,7 @@ final class SettingsWindow: NSWindow, NSTextFieldDelegate {
         self.actions = actions
         super.init(contentRect: NSRect(x: 0, y: 0, width: 560, height: 500),
                    styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
-        title = "Companion Settings"
+        title = "Mac-DC Settings"
         isReleasedWhenClosed = false
         build()
     }

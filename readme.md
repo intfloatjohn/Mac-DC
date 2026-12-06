@@ -1,6 +1,6 @@
-# Desktop Companion for macOS
+# Mac-DC
 
-A native macOS desktop companion (Swift, AppKit, Metal) that lives on your screen. It renders **Spine** and **Live2D** characters, talks through a speech bubble driven by any OpenAI-compatible LLM (DeepSeek, OpenAI, Ollama…), and can walk around, sit on top of your windows, sleep at night, react to the app you're using, play music and run approved shell commands.
+**Mac-DC** (Mac Desktop Companion) is a native macOS desktop companion (Swift, AppKit, Metal) that lives on your screen. It renders **Spine** and **Live2D** characters, talks through a speech bubble driven by any OpenAI-compatible LLM (DeepSeek, OpenAI, Ollama…), and can walk around, sit on top of your windows, sleep at night, react to the app you're using, play music and run approved shell commands.
 
 > **Characters are not included.** The repository contains only code. On first launch you can download Live2D (it comes with free sample characters) or import your own Spine/Live2D model. See [Characters](#characters).
 
@@ -11,8 +11,8 @@ A native macOS desktop companion (Swift, AppKit, Metal) that lives on your scree
 Requirements: macOS 13+, Apple Silicon or Intel, Xcode or the Command Line Tools (Swift 5.9+).
 
 ```bash
-git clone <this repo>
-cd <repo>/DesktopCompanion
+git clone https://github.com/intfloatjohn/Mac-DC.git
+cd Mac-DC/DesktopCompanion
 swift build -c release
 .build/release/DesktopCompanion
 ```

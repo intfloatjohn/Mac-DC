@@ -48,7 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
         NSApp.activate(ignoringOtherApps: true)
         if ProcessInfo.processInfo.environment["COMPANION_LIVE2D_AUTOACCEPT"] != nil { Live2DInstaller.run(); return }   // test hook
         let a = NSAlert()
-        a.messageText = "Welcome to Desktop Companion"
+        a.messageText = "Welcome to Mac-DC"
         a.informativeText = "No character is installed yet. You can download Live2D, which comes with free sample characters, or import your own model: a Spine 4.2 skeleton (.skel or .json with its .atlas) or a Live2D model (.model3.json)."
         a.addButton(withTitle: "Download Live2D…")
         a.addButton(withTitle: "Import Model…")
@@ -188,14 +188,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
 
     private func notice(_ text: String) {
         let a = NSAlert()
-        a.messageText = "Desktop Companion"
+        a.messageText = "Mac-DC"
         a.informativeText = text
         a.runModal()
     }
 
     private func fatalAlert(_ text: String) {
         let a = NSAlert()
-        a.messageText = "Desktop Companion"
+        a.messageText = "Mac-DC"
         a.informativeText = text
         a.runModal()
         NSApp.terminate(nil)
