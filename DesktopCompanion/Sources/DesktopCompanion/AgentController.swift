@@ -5,7 +5,7 @@ struct AgentConfig {
     var model = "llama3.1"
     var apiKey = ""
     var systemPrompt = """
-    You are a small, friendly desktop companion living on the user's screen (your name and look are given below). You talk through a speech bubble.
+    You are a desktop companion character living on the user's screen. You talk through a speech bubble. Stay in character as described under "Your character" (if there is no description, be a small, friendly companion).
 
     Dialogue rules:
     - Speak ONLY by calling `say`. Keep each line short (1–2 sentences) and pick a fitting mood. For longer replies, call `say` several times in a row; each call is shown for a moment before the next one.
@@ -128,6 +128,8 @@ protocol CompanionActions: AnyObject {
     func play(animation: String) -> String
     /// Lines describing the companion's state, schedule and (if allowed) the user's active window, for the system prompt.
     var agentContext: String { get }
+    /// The character card (Markdown) of the character being played, if there is one.
+    var persona: String? { get }
     func activeWindowDescription() -> String
 }
 
@@ -164,7 +166,11 @@ final class AgentController {
     }
 
     private func systemMessage() -> [String: Any] {
-        var text = config.systemPrompt + "\n\nCurrent local date and time: " + Self.timeDescription()
+        var text = config.systemPrompt
+        if let p = actions?.persona {
+            text += "\n\n## Your character (this is who you are; stay in character, and keep the dialogue rules above)\n" + p
+        }
+        text += "\n\nCurrent local date and time: " + Self.timeDescription()
         if let ctx = actions?.agentContext, !ctx.isEmpty { text += "\n" + ctx }
         return ["role": "system", "content": text]
     }

@@ -274,7 +274,9 @@ enum CharacterCatalog {
                 .reduce(0) { $0 + ((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
             guard size < 500_000_000 else { throw LoadError(description: "That folder is over 500 MB. Put the model in its own folder and try again.") }
             try fm.copyItem(at: src, to: dest)
-            return "live2d:" + dest.appendingPathComponent(file.lastPathComponent).path
+            let id = "live2d:" + dest.appendingPathComponent(file.lastPathComponent).path
+            Persona.createTemplateIfMissing(for: id, name: base)
+            return id
         }
         guard let atlas = SpineCharacter.atlas(for: file) else { throw LoadError(description: "No .atlas file found next to \(file.lastPathComponent).") }
         _ = try SpineCharacter(skeleton: file, atlas: atlas)          // validate before copying
@@ -283,7 +285,9 @@ enum CharacterCatalog {
         for f in try fm.contentsOfDirectory(atPath: src.path) where f == file.lastPathComponent || f == atlas.lastPathComponent || images.contains((f as NSString).pathExtension.lowercased()) {
             try fm.copyItem(at: src.appendingPathComponent(f), to: dest.appendingPathComponent(f))
         }
-        return "spine:" + dest.appendingPathComponent(file.lastPathComponent).path
+        let id = "spine:" + dest.appendingPathComponent(file.lastPathComponent).path
+        Persona.createTemplateIfMissing(for: id, name: base)
+        return id
     }
 
     static func make(_ id: String, device: MTLDevice) throws -> CharacterKit {

@@ -89,12 +89,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
         chat = ChatPanel()
         agent = AgentController(actions: self)
         routines = Routines(window: window, agent: agent)
-        routines.characterName = kit.name
+        routines.characterName = displayName(for: kit)
         characterObserver = NotificationCenter.default.addObserver(forName: .settingsChanged, object: nil, queue: .main) { [weak self] n in
             let key = n.userInfo?["key"] as? String
             MainActor.assumeIsolated {
                 guard let self else { return }
                 if key == "character" { self.switchCharacter() }
+                if key == "persona", let n = Persona.name(in: self.persona) { self.routines.characterName = n }
                 if key == "posture" || key == "*" {
                     self.window.director.applyPosture(Settings.shared.posture(for: Settings.shared.character))
                     self.window.updateSeatGuide()
@@ -188,11 +189,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
             let kit = try CharacterCatalog.make(Settings.shared.character, device: device)
             routines.perch.cancel(pauseFor: 8)
             window.setCharacter(kit)
-            routines.characterName = kit.name
+            routines.characterName = displayName(for: kit)
             if routines.posturePreview { setPosturePreview(false) }
             routines.reapplyLife()
             settingsWindow?.refresh()
-            window.say("Hi! I'm \(kit.name) now.", mood: .happy)
+            window.say("Hi! I'm \(displayName(for: kit)) now.", mood: .happy)
         } catch {
             notice("Could not load that character.\n\(error)")
         }
@@ -377,6 +378,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
     func hideBubble() { window.hideBubble() }
 
     var agentContext: String { routines.agentContext }
+    var persona: String? { Persona.load(for: Settings.shared.character) }
+
+    /// Character name: the persona's name if it has one, else the model's.
+    private func displayName(for kit: CharacterKit) -> String {
+        Persona.name(in: Persona.load(for: Settings.shared.character)) ?? kit.name
+    }
     func activeWindowDescription() -> String { routines.activeWindowDescription() }
 
     func agentBusy(_ busy: Bool) {

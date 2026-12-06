@@ -32,7 +32,7 @@ final class SettingsWindow: NSWindow, NSTextFieldDelegate {
 
     init(actions: SettingsActions) {
         self.actions = actions
-        super.init(contentRect: NSRect(x: 0, y: 0, width: 560, height: 500),
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 660, height: 540),
                    styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         title = "Mac-DC Settings"
         isReleasedWhenClosed = false
@@ -45,7 +45,7 @@ final class SettingsWindow: NSWindow, NSTextFieldDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    func selectTab(_ i: Int) { (contentView as? NSTabView)?.selectTabViewItem(at: min(max(i, 0), 6)) }
+    func selectTab(_ i: Int) { (contentView as? NSTabView)?.selectTabViewItem(at: min(max(i, 0), 7)) }
 
     /// Rebuilds the pages (e.g. after the character changed), keeping the selected tab.
     func refresh() {
@@ -59,9 +59,9 @@ final class SettingsWindow: NSWindow, NSTextFieldDelegate {
 
     private func build() {
         binders.removeAll()
-        let tabs = NSTabView(frame: NSRect(x: 0, y: 0, width: 560, height: 500))
+        let tabs = NSTabView(frame: NSRect(x: 0, y: 0, width: 660, height: 540))
         tabs.autoresizingMask = [.width, .height]
-        for (name, page) in [("Appearance", appearance()), ("Posture", posturePage()), ("AI Model", modelPage()), ("Agent", agent()), ("Behavior", behavior()),
+        for (name, page) in [("Appearance", appearance()), ("Persona", personaPage()), ("Posture", posturePage()), ("AI Model", modelPage()), ("Agent", agent()), ("Behavior", behavior()),
                              ("Schedule", schedule()), ("Awareness", awareness())] {
             let item = NSTabViewItem(identifier: name)
             item.label = name
@@ -215,6 +215,69 @@ final class SettingsWindow: NSWindow, NSTextFieldDelegate {
         ], note: "Import Model copies a Spine 4.2 skeleton (.skel/.json with its .atlas and images) or a Live2D model folder (.model3.json) into Assets and selects it."
             + (CharacterCatalog.live2DAvailable ? "" : " Live2D needs the Cubism SDK: Download Live2D fetches it from live2d.com (with sample models) and rebuilds the app.")
             + " Size changes apply live; drag the character anywhere, or click it for a reaction.")
+    }
+
+    // MARK: Persona (who the AI is roleplaying)
+
+    private func personaPage() -> NSView {
+        let id = Settings.shared.character
+        let saved = Persona.load(for: id)
+        let fileURL = Persona.fileURL(for: id)
+        let container = NSView()
+
+        let title = NSTextField(labelWithString: "Who the AI plays: \(actions.characterName())")
+        title.font = .boldSystemFont(ofSize: 13)
+        let scroll = NSTextView.scrollableTextView()
+        let text = scroll.documentView as! NSTextView
+        text.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        text.isRichText = false
+        text.isAutomaticQuoteSubstitutionEnabled = false
+        text.isAutomaticDashSubstitutionEnabled = false
+        text.string = saved ?? (fileURL.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? Persona.template(name: actions.characterName()))
+        scroll.borderType = .bezelBorder
+
+        let status = NSTextField(labelWithString: saved == nil ? "No persona yet: this is a template. Fill it in and Save." : "")
+        status.font = .systemFont(ofSize: 11)
+        status.textColor = .secondaryLabelColor
+        let save = button("Save") {
+            do {
+                try Persona.save(text.string, for: id)
+                status.stringValue = "Saved. The AI uses it from the next message."
+                status.textColor = .systemGreen
+            } catch {
+                status.stringValue = "Couldn't save: \(error)"
+                status.textColor = .systemRed
+            }
+        }
+        let revert = button("Revert") { text.string = Persona.load(for: id) ?? Persona.template(name: self.actions.characterName()) }
+        let open = button("Open in Editor") {
+            guard let url = fileURL else { return }
+            if !FileManager.default.fileExists(atPath: url.path) { try? Persona.save(text.string, for: id) }
+            NSWorkspace.shared.open(url)
+        }
+        open.isEnabled = fileURL != nil
+        save.isEnabled = fileURL != nil
+        let buttons = NSStackView(views: [save, revert, open, status])
+        buttons.spacing = 8
+        let note = NSTextField(wrappingLabelWithString: "This character card goes into every AI request, so the AI knows who it is roleplaying: personality, way of speaking, background, how she treats you. The first \"# Heading\" is used as her name. Saved as \(fileURL?.path ?? "—").")
+        note.font = .systemFont(ofSize: 11)
+        note.textColor = .secondaryLabelColor
+
+        for v in [title, scroll, buttons, note] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; container.addSubview(v) }
+        NSLayoutConstraint.activate([
+            title.topAnchor.constraint(equalTo: container.topAnchor, constant: 18),
+            title.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 20),
+            scroll.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 8),
+            scroll.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 20),
+            scroll.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -20),
+            buttons.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 10),
+            buttons.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 20),
+            note.topAnchor.constraint(equalTo: buttons.bottomAnchor, constant: 10),
+            note.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 20),
+            note.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -20),
+            note.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -14),
+        ])
+        return container
     }
 
     private func posturePage() -> NSView {
