@@ -21,7 +21,8 @@ struct AgentConfig {
     static func load() -> AgentConfig {
         var cfg = AgentConfig()
         let fm = FileManager.default
-        let paths = [URL(fileURLWithPath: fm.currentDirectoryPath).appendingPathComponent("config.json"),
+        let paths = [Assets.supportDirectory.appendingPathComponent("config.json"),   // used by Mac-DC.app
+                     URL(fileURLWithPath: fm.currentDirectoryPath).appendingPathComponent("config.json"),
                      Assets.root.deletingLastPathComponent().appendingPathComponent("config.json")]
         if let url = paths.first(where: { fm.fileExists(atPath: $0.path) }),
            let data = try? Data(contentsOf: url),

@@ -23,6 +23,16 @@ On first launch, with no character installed, the app offers to:
 
 The app lives in the menu bar (✦): chat, settings, import, sleep/rest, quit.
 
+### Build a Mac app (Mac-DC.app)
+
+```bash
+cd DesktopCompanion
+scripts/build-app.sh --install-config     # → build/Mac-DC.app
+open build/Mac-DC.app                     # or drag it to /Applications
+```
+
+The script builds the release binary, draws the app icon, bundles whatever is in `Assets/` (characters, music) and ad-hoc signs the app. It is a menu-bar app (no Dock icon). When run as an app, Mac-DC keeps its data in `~/Library/Application Support/Mac-DC/`: `config.json` (your API key; `--install-config` copies `./config.json` there, the key is never put inside the app) and `Assets/` (the bundled characters are copied there on first launch; imports and Live2D downloads go there too). Settings from earlier `swift run` sessions carry over on first launch. Build the app after installing the Live2D SDK if you want Live2D in it.
+
 ### Connect an AI model
 
 Copy `config.example.json` to `config.json` (in `DesktopCompanion/`) and fill in your endpoint, model and key:
@@ -86,6 +96,7 @@ DesktopCompanion/
 ├── Package.swift                 # detects the Live2D SDK in ThirdParty/ and adds Live2D targets if present
 ├── config.example.json           # copy to config.json (git-ignored)
 ├── scripts/setup-live2d.sh       # downloads + installs the Cubism SDK and sample models
+├── scripts/build-app.sh          # builds build/Mac-DC.app (icon drawn by scripts/make-icon.swift)
 ├── Assets/{Spine,Live2D,Music}/  # user-provided characters and music (git-ignored except READMEs)
 ├── ThirdParty/                   # Cubism SDK goes here after setup (git-ignored)
 └── Sources/
@@ -114,7 +125,7 @@ COMPANION_PERCH_LOG=1 / COMPANION_SETTINGS=<tab> / COMPANION_LIFE=sleeping|resti
 
 ## Licensing and third-party software
 
-- This project's own source code: no license file has been chosen yet; until one is added, all rights are reserved by the author.
+- This project's own source code is released under the **MIT License** (see [`LICENSE`](LICENSE)). The components below are not covered by it.
 - **spine-c runtime** (`Sources/CSpine`): Spine Runtimes License (see `Sources/CSpine/LICENSE`). Using it requires a Spine Editor license for your own products.
 - **Live2D Cubism SDK** (downloaded, not included): Cubism Core under the Live2D Proprietary Software License; Cubism Framework under the Live2D Open Software License; sample models under the Free Material License. Free for individuals and small businesses; read the terms before distributing anything that contains them.
 - **Lilith** character art and the game's music are third-party copyrighted material and are not part of this repository.

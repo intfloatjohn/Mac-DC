@@ -23,3 +23,6 @@ DesktopCompanion/Assets/Live2D/*
 !DesktopCompanion/Assets/Live2D/README.md
 DesktopCompanion/Assets/Music/*
 !DesktopCompanion/Assets/Music/README.md
+
+# Built app
+DesktopCompanion/build/

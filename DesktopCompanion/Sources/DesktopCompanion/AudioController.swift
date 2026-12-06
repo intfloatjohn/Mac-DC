@@ -2,10 +2,35 @@ import AVFoundation
 
 /// Locates the Assets folder: $COMPANION_ASSETS, ./Assets, or next to the executable / its parents.
 enum Assets {
+    /// True when running as Mac-DC.app (rather than from the source tree with `swift run`).
+    static let isAppBundle = Bundle.main.bundleURL.pathExtension == "app"
+
+    /// Per-user data folder used by the app bundle: ~/Library/Application Support/Mac-DC
+    static let supportDirectory: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Mac-DC")
+
     static let root: URL = {
         let fm = FileManager.default
         if let env = ProcessInfo.processInfo.environment["COMPANION_ASSETS"] {
             return URL(fileURLWithPath: env)
+        }
+        if isAppBundle {
+            // The bundle's Resources/Assets are read-only seeds; imports and downloads go to Application Support.
+            let user = supportDirectory.appendingPathComponent("Assets")
+            try? fm.createDirectory(at: user, withIntermediateDirectories: true)
+            if let seed = Bundle.main.resourceURL?.appendingPathComponent("Assets"),
+               let kinds = try? fm.contentsOfDirectory(atPath: seed.path) {
+                for kind in kinds {
+                    let src = seed.appendingPathComponent(kind), dst = user.appendingPathComponent(kind)
+                    var isDir: ObjCBool = false
+                    guard fm.fileExists(atPath: src.path, isDirectory: &isDir), isDir.boolValue else { continue }
+                    try? fm.createDirectory(at: dst, withIntermediateDirectories: true)
+                    for item in (try? fm.contentsOfDirectory(atPath: src.path)) ?? [] where !fm.fileExists(atPath: dst.appendingPathComponent(item).path) {
+                        try? fm.copyItem(at: src.appendingPathComponent(item), to: dst.appendingPathComponent(item))
+                    }
+                }
+            }
+            return user
         }
         var candidates = [URL(fileURLWithPath: fm.currentDirectoryPath).appendingPathComponent("Assets")]
         var dir = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent()

@@ -40,7 +40,16 @@ final class Settings {
         "ignoredApps": "1Password, Keychain Access",
     ]
 
-    init() { d.register(defaults: Self.defaults) }
+    init() {
+        d.register(defaults: Self.defaults)
+        // Mac-DC.app has its own defaults domain (its bundle id); on first launch adopt the settings of a
+        // previous `swift run` build so schedules, character and preferences carry over.
+        if Bundle.main.bundleIdentifier != nil, !d.bool(forKey: "migratedFromCLI"),
+           let old = UserDefaults.standard.persistentDomain(forName: "DesktopCompanion") {
+            for (k, v) in old where d.object(forKey: k) == nil || Self.defaults[k] != nil { d.set(v, forKey: k) }
+            d.set(true, forKey: "migratedFromCLI")
+        }
+    }
 
     /// Typed reads never crash on a mismatched stored type (e.g. a value written with `defaults write`).
     private func get<T>(_ k: String) -> T {
