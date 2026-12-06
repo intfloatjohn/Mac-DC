@@ -125,7 +125,7 @@ COMPANION_PERCH_LOG=1 / COMPANION_SETTINGS=<tab> / COMPANION_LIFE=sleeping|resti
 
 ## Licensing and third-party software
 
-- This project's own source code is released under the **MIT License** (see [`LICENSE`](LICENSE)). The components below are not covered by it.
+- This project's own source code is released under the **MIT License** (see [`LICENSE`](LICENSE)). The components below are not covered by it; see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 - **spine-c runtime** (`Sources/CSpine`): Spine Runtimes License (see `Sources/CSpine/LICENSE`). Using it requires a Spine Editor license for your own products.
 - **Live2D Cubism SDK** (downloaded, not included): Cubism Core under the Live2D Proprietary Software License; Cubism Framework under the Live2D Open Software License; sample models under the Free Material License. Free for individuals and small businesses; read the terms before distributing anything that contains them.
 - **Lilith** character art and the game's music are third-party copyrighted material and are not part of this repository.
