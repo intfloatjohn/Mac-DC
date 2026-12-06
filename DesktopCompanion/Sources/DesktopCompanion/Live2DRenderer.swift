@@ -303,6 +303,25 @@ final class Live2DRenderer: CharacterRenderer {
         return false
     }
 
+    /// Nil if the point misses the model; otherwise a hit-area name when one meaningfully names the spot.
+    func touchTarget(viewPoint: CGPoint, viewSize: CGSize) -> (name: String?, point: CGPoint)? {
+        guard hitTest(viewPoint: viewPoint, viewSize: viewSize) else { return nil }
+        let p = framing.modelPoint(view: viewPoint, viewSize: viewSize)
+        for i in 0..<Int(l2d_hit_area_count(model)) {
+            let name = String(cString: l2d_hit_area_name(model, Int32(i)))
+            let d = Int(l2d_hit_area_drawable(model, Int32(i)))
+            guard d >= 0, d < items.count, !name.lowercased().contains("body") else { continue }
+            let it = items[d]
+            var r = CGRect.null
+            for k in stride(from: it.iStart, to: it.iStart + it.iCount, by: 1) {
+                let v = Int(indices[k]) * 4
+                r = r.union(CGRect(x: CGFloat(vertices[v]), y: CGFloat(vertices[v + 1]), width: 0, height: 0))
+            }
+            if r.insetBy(dx: -r.width * 0.05, dy: -r.height * 0.05).contains(p) { return (name, p) }
+        }
+        return (nil, p)
+    }
+
     // MARK: Model info for the director
 
     var motionGroups: [(name: String, count: Int)] {

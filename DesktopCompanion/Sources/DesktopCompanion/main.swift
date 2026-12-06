@@ -30,6 +30,13 @@ if CommandLine.arguments.contains("--test-window") {
     exit(0)
 }
 
+if CommandLine.arguments.contains("--slots") {
+    // Lilith: list slot names (used to map clicks to body parts)
+    let ch = try SpineCharacter(directory: Assets.url("Spine"))
+    for i in 0..<Int(ch.data.pointee.slotsCount) { print(String(cString: ch.data.pointee.slots[i]!.pointee.name)) }
+    exit(0)
+}
+
 if let i = CommandLine.arguments.firstIndex(of: "--bones") {
     // --bones animation [seconds] : world position of hip/body-like bones
     let a = CommandLine.arguments
@@ -73,6 +80,32 @@ if CommandLine.arguments.contains("--check-ai") {
         done.signal()
     }
     done.wait()
+    exit(0)
+}
+
+if let i = CommandLine.arguments.firstIndex(of: "--touch-map"), CommandLine.arguments.count > i + 1 {
+    // --touch-map <character id> : which body part each spot maps to (H head, F face, C chest, A hand, S skirt, L leg)
+    guard let dev = MTLCreateSystemDefaultDevice() else { exit(1) }
+    let kit = try CharacterCatalog.make(CommandLine.arguments[i + 1], device: dev)
+    for _ in 0..<30 { kit.rig.tick(1.0 / 30); kit.renderer.update(1.0 / 30) }
+    let size = CGSize(width: 360, height: 600)
+    kit.renderer.frameCamera(viewSize: size)
+    kit.rig.attach(renderer: kit.renderer, host: OffscreenHost())
+    _ = kit.renderer.renderOffscreen(width: 720, height: 1200, viewSize: size)   // builds the hit geometry
+    let letters: [BodyPart: Character] = [.head: "H", .face: "F", .chest: "C", .hand: "A", .skirt: "S", .leg: "L"]
+    var names: [BodyPart: Set<String>] = [:]
+    for row in stride(from: 590, to: 0, by: -12) {
+        var line = ""
+        for col in stride(from: 0, to: 360, by: 6) {
+            if let t = kit.renderer.touchTarget(viewPoint: CGPoint(x: col, y: row), viewSize: size) {
+                let part = BodyPart.classify(name: t.name, point: t.point, figure: kit.rig.figureRect)
+                line.append(letters[part]!)
+                if let n = t.name { names[part, default: []].insert(n) }
+            } else { line.append(" ") }
+        }
+        if line.contains(where: { $0 != " " }) { print(line) }
+    }
+    for p in BodyPart.allCases { print(p.rawValue, "←", (names[p] ?? []).sorted().prefix(8).joined(separator: ", ")) }
     exit(0)
 }
 

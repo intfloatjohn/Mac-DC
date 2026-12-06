@@ -337,6 +337,55 @@ final class CompanionDirector: CompanionRig {
         mood = .surprised; expressionAge = 0
     }
 
+    // MARK: Touch reactions (body parts, as in the original app)
+
+    var figureRect: CGRect { awakeRect }
+
+    private static let touchFaces: [BodyPart: [String]] = [
+        .head: ["emoji_smile_1", "emoji_smile_2"], .face: ["emoji_surprise_1", "emoji_awkward_1"],
+        .chest: ["emoji_surprise_2", "emoji_angry_1"], .hand: ["emoji_smile_3", "emoji_smile_4"],
+        .skirt: ["emoji_angry_1", "emoji_wronged_1"], .leg: ["emoji_surprise_3", "emoji_daze_1"],
+    ]
+    private static let touchBodies: [BodyPart: [String]] = [
+        .head: ["stand_casual_rub_head", "stand_casual_shy_giggle"], .face: ["stand_casual_blush", "stand_casual_pucker"],
+        .chest: ["stand_casual_tense", "stand_casual_fake_angry"], .hand: ["stand_casual_greet", "stand_casual_lazy_wave", "stand_casual_clap"],
+        .skirt: ["stand_casual_tense", "stand_casual_pout"], .leg: ["stand_casual_tense", "stand_casual_squint"],
+    ]
+
+    func react(to part: BodyPart, intensity: Int) {
+        guard life != .sleeping else { return }
+        let annoyed = intensity >= 3
+        let face = annoyed ? ["emoji_angry_1", "emoji_angry_2", "emoji_wronged_2"].randomElement()! : Self.touchFaces[part]!.randomElement()!
+        character.set(face, track: 1, loop: false, mix: 0.15)
+        mood = part.mood(intensity: intensity)
+        expressionAge = 0
+        idleClock = 0
+        guard life == .awake, !isWalking else { return }
+        if perched {
+            playBody(["sit_casual_turnhead", "sit_casual_shake_leg"].randomElement()!)
+        } else {
+            playBody(annoyed ? ["stand_casual_fake_angry", "stand_casual_pout"].randomElement()! : Self.touchBodies[part]!.randomElement()!)
+        }
+    }
+
+    func reactToPet() {
+        guard life != .sleeping else { return }
+        character.set("emoji_smile_2", track: 1, loop: false, mix: 0.2)
+        mood = .happy; expressionAge = 0; idleClock = 0
+        if life == .awake && !perched && !isWalking { playBody("stand_casual_happy_sigh") }
+    }
+
+    func reactToRub() {
+        guard life != .sleeping else { return }
+        character.set("emoji_smile_5", track: 1, loop: false, mix: 0.2)
+        mood = .shy; expressionAge = 0; idleClock = 0
+        if life == .awake && !perched && !isWalking { playBody("stand_casual_shy_giggle") }
+    }
+
+    func sleepMumble() {
+        if life == .sleeping { playBody("sleep_pajamas_mumble") }
+    }
+
     // MARK: Moving
     // Lilith's left/right "walk" animations belong to her walk-off-and-hide routine, so she doesn't walk to get
     // around: the window fades her out and back in at the new spot instead (see CompanionWindow.teleport).

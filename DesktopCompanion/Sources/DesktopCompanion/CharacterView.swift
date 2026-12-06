@@ -5,7 +5,6 @@ import MetalKit
 final class CharacterView: MTKView, MTKViewDelegate, CharacterHost {
     let renderer: CharacterRenderer
     let director: CompanionRig
-    var onPoke: (() -> Void)?
     var onDragStart: (() -> Void)?
     private var lastTime = CACurrentMediaTime()
     private var downPoint: NSPoint = .zero
@@ -61,22 +60,133 @@ final class CharacterView: MTKView, MTKViewDelegate, CharacterHost {
         renderer.hitTest(viewPoint: viewPoint, viewSize: bounds.size)
     }
 
-    // MARK: Drag / poke
+    // MARK: Touch gestures
+    // Tap = touch a body part. On the head: press and hold = pat, quick back-and-forth swipes = rub.
+    // Dragging anywhere moves her (on the head only after a clear one-way movement, so rubbing doesn't drag).
+
+    var onTouch: ((BodyPart) -> Void)?
+    var onPet: (() -> Void)?
+    var onRub: (() -> Void)?
+
+    private enum Gesture { case undecided, drag, pet, rub }
+    private var gesture = Gesture.undecided
+    private var downPart: BodyPart = .chest
+    private var holdTimer: Timer?
+    private var extremeX: CGFloat = 0
+    private var swingDirection: CGFloat = 0
+    private var swings = 0
+    private var downTime = Date()
+    private var lastPoint: NSPoint = .zero
+
+    /// Screen position of a mouse event (not the global cursor, so replayed events work too).
+    private func screenPoint(_ event: NSEvent) -> NSPoint {
+        window?.convertPoint(toScreen: event.locationInWindow) ?? NSEvent.mouseLocation
+    }
 
     override func mouseDown(with event: NSEvent) {
-        downPoint = NSEvent.mouseLocation
+        downPoint = screenPoint(event)
+        lastPoint = downPoint
         dragOffset = event.locationInWindow
         dragged = false
+        gesture = .undecided
+        swings = 0; swingDirection = 0; extremeX = downPoint.x
+        downTime = Date()
+        let viewPoint = convert(event.locationInWindow, from: nil)
+        if let target = renderer.touchTarget(viewPoint: viewPoint, viewSize: bounds.size) {
+            downPart = BodyPart.classify(name: target.name, point: target.point, figure: director.figureRect)
+        } else {
+            downPart = .chest
+        }
+        holdTimer?.invalidate()
+        if downPart == .head {
+            holdTimer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.gesture == .undecided else { return }
+                    let p = self.lastPoint
+                    if hypot(p.x - self.downPoint.x, p.y - self.downPoint.y) < 8 { self.gesture = .pet; self.onPet?() }
+                }
+            }
+        }
     }
 
     override func mouseDragged(with event: NSEvent) {
         guard let window else { return }
-        let p = NSEvent.mouseLocation
-        if !dragged, hypot(p.x - downPoint.x, p.y - downPoint.y) > 4 { dragged = true; onDragStart?() }
-        if dragged { window.setFrameOrigin(NSPoint(x: p.x - dragOffset.x, y: p.y - dragOffset.y)) }
+        let p = screenPoint(event)
+        lastPoint = p
+        let moved = hypot(p.x - downPoint.x, p.y - downPoint.y)
+        if gesture == .undecided {
+            if downPart == .head {
+                // Count horizontal direction changes of at least 10 pt: three quick swings make a rub.
+                let dx = p.x - extremeX
+                if abs(dx) >= 10 {
+                    let dir: CGFloat = dx > 0 ? 1 : -1
+                    if swingDirection != 0 && dir != swingDirection { swings += 1 }
+                    swingDirection = dir
+                    extremeX = p.x
+                } else if swingDirection != 0 && (p.x - extremeX) * swingDirection > 0 {
+                    extremeX = p.x
+                }
+                if swings >= 3 && Date().timeIntervalSince(downTime) < 2.5 && abs(p.y - downPoint.y) < 50 {
+                    gesture = .rub; holdTimer?.invalidate(); onRub?()
+                } else if moved > 45 && swings == 0 {
+                    gesture = .drag
+                }
+            } else if moved > 4 {
+                gesture = .drag
+            }
+            if gesture == .drag { holdTimer?.invalidate(); dragged = true; onDragStart?() }
+        }
+        if gesture == .drag { window.setFrameOrigin(NSPoint(x: p.x - dragOffset.x, y: p.y - dragOffset.y)) }
+    }
+
+    // MARK: Test hook: replay gestures (COMPANION_GESTURE_SCRIPT)
+
+    /// A view point on the given body part, nearest the middle of that part.
+    func samplePoint(for part: BodyPart) -> NSPoint? {
+        var hits: [NSPoint] = []
+        for y in stride(from: 4.0, to: bounds.height, by: 6) {
+            for x in stride(from: 4.0, to: bounds.width, by: 6) {
+                let p = NSPoint(x: x, y: y)
+                if let t = renderer.touchTarget(viewPoint: p, viewSize: bounds.size),
+                   BodyPart.classify(name: t.name, point: t.point, figure: director.figureRect) == part { hits.append(p) }
+            }
+        }
+        guard !hits.isEmpty else { return nil }
+        let cx = hits.map(\.x).reduce(0, +) / CGFloat(hits.count), cy = hits.map(\.y).reduce(0, +) / CGFloat(hits.count)
+        return hits.min { hypot($0.x - cx, $0.y - cy) < hypot($1.x - cx, $1.y - cy) }
+    }
+
+    /// Feeds synthetic mouse events through the real handlers: "tap", "pet" (hold) or "rub" (swipes).
+    func replay(_ kind: String, on part: BodyPart) {
+        guard let window, let p = samplePoint(for: part) else { return }
+        let inWindow = convert(p, to: nil)
+        func ev(_ type: NSEvent.EventType, _ dx: CGFloat = 0) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: NSPoint(x: inWindow.x + dx, y: inWindow.y), modifierFlags: [],
+                               timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                               context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+        mouseDown(with: ev(.leftMouseDown))
+        switch kind {
+        case "pet":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { self.mouseUp(with: ev(.leftMouseUp)) }
+        case "rub":
+            let xs: [CGFloat] = [8, 16, 24, 16, 4, -8, -16, -6, 6, 18, 26, 14, 2, -10, -18]
+            for (i, dx) in xs.enumerated() {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.06 * Double(i + 1)) { self.mouseDragged(with: ev(.leftMouseDragged, dx)) }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.06 * Double(xs.count + 2)) { self.mouseUp(with: ev(.leftMouseUp, -18)) }
+        default:
+            mouseUp(with: ev(.leftMouseUp))
+        }
     }
 
     override func mouseUp(with event: NSEvent) {
-        if dragged { (window as? CompanionWindow)?.clampToScreen(animated: true) } else { onPoke?() }
+        holdTimer?.invalidate()
+        switch gesture {
+        case .drag: (window as? CompanionWindow)?.clampToScreen(animated: true)
+        case .undecided: onTouch?(downPart)
+        case .pet, .rub: break
+        }
+        gesture = .undecided
     }
 }

@@ -22,6 +22,20 @@ final class Routines {
     private var reacted = false
     private var heartbeat = 0
     var characterName = "Lilith"
+    private var lastInteraction = Date()
+    private var interactionWoke = false
+    private var resleepAfter: TimeInterval = 180
+
+    /// Any touch or chat message: keeps an interaction-woken companion awake a little longer.
+    func noteInteraction() { lastInteraction = Date() }
+
+    /// Woken by clicks during sleep hours: awake for now, back to sleep a few minutes after the last interaction.
+    func interactionWake() {
+        interactionWoke = true
+        resleepAfter = TimeInterval.random(in: 150...300)
+        noteInteraction()
+        setManual(.awake)
+    }
 
     init(window: CompanionWindow, agent: AgentController) {
         self.window = window
@@ -73,7 +87,12 @@ final class Routines {
 
         // 1. life state
         let scheduled = Schedule.scheduledLife(s, at: now)
-        if scheduled != scheduledPrevious { scheduledPrevious = scheduled; manual = nil }
+        if scheduled != scheduledPrevious { scheduledPrevious = scheduled; manual = nil; interactionWoke = false }
+        if interactionWoke, manual == .awake, scheduled == .sleeping, now.timeIntervalSince(lastInteraction) > resleepAfter,
+           !agent.isBusy, !window.isAsking, !window.isChatting {
+            interactionWoke = false
+            manual = nil                                   // back to the schedule: she says good night and sleeps
+        }
         let target = manual ?? scheduled
         if first || target != life { applyLife(target, instant: first); first = false }
 

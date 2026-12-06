@@ -43,6 +43,8 @@ final class SpineRenderer: CharacterRenderer {
     private var vertices: [SpineVertex] = []
     private var indices: [UInt32] = []
     private var batches: [Batch] = []
+    private struct SlotDraw { var name: UnsafePointer<CChar>; var indexStart: Int; var indexCount: Int; var blend: Int }
+    private var slotDraws: [SlotDraw] = []
 
     /// Skeleton-space bounds of what was drawn last frame (minX, minY, maxX, maxY).
     private(set) var bounds = CGRect.zero
@@ -178,6 +180,7 @@ final class SpineRenderer: CharacterRenderer {
         vertices.removeAll(keepingCapacity: true)
         indices.removeAll(keepingCapacity: true)
         batches.removeAll(keepingCapacity: true)
+        slotDraws.removeAll(keepingCapacity: true)
         var minX = Float.greatestFiniteMagnitude, minY = minX, maxX = -minX, maxY = -minX
 
         let skel = character.skeleton
@@ -260,6 +263,7 @@ final class SpineRenderer: CharacterRenderer {
 
             let count = indices.count - startIndex
             guard count > 0 else { continue }
+            slotDraws.append(SlotDraw(name: slot.pointee.data.pointee.name, indexStart: startIndex, indexCount: count, blend: blend))
             if var last = batches.last, last.page == pageKey, last.blend == blend {
                 last.indexCount += count; batches[batches.count - 1] = last
             } else {
@@ -317,6 +321,25 @@ final class SpineRenderer: CharacterRenderer {
     }
 
     // MARK: Hit testing
+
+    /// Topmost slot under the point (its name, e.g. "front_Lhair_a") and the point in skeleton space.
+    func touchTarget(viewPoint: CGPoint, viewSize: CGSize) -> (name: String?, point: CGPoint)? {
+        let p = framing.modelPoint(view: viewPoint, viewSize: viewSize)
+        let px = Float(p.x), py = Float(p.y)
+        for d in slotDraws.reversed() where d.blend == 0 {
+            var i = d.indexStart
+            while i + 2 < d.indexStart + d.indexCount {
+                let a = vertices[Int(indices[i])], b = vertices[Int(indices[i + 1])], c = vertices[Int(indices[i + 2])]
+                i += 3
+                if a.a < 0.3 { continue }
+                let d1 = (px - b.x) * (a.y - b.y) - (a.x - b.x) * (py - b.y)
+                let d2 = (px - c.x) * (b.y - c.y) - (b.x - c.x) * (py - c.y)
+                let d3 = (px - a.x) * (c.y - a.y) - (c.x - a.x) * (py - a.y)
+                if !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0)) { return (String(cString: d.name), p) }
+            }
+        }
+        return nil
+    }
 
     /// True if `viewPoint` (points, origin bottom-left) lies on a visible, normally-blended triangle of the last drawn frame.
     func hitTest(viewPoint: CGPoint, viewSize: CGSize) -> Bool {

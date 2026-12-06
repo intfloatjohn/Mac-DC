@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
     private var chat: ChatPanel!
     private var agent: AgentController!
     private var routines: Routines!
+    private var interactions: Interactions!
     private var settingsWindow: SettingsWindow?
     private var statusItem: NSStatusItem!
     private var topItem: NSMenuItem!
@@ -100,11 +101,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
                 }
             }
         }
-        window.onPoke = { [weak self] in
-            guard let self else { return }
-            if self.routines.life == .sleeping { self.routines.setManual(.awake) }
-            else if Settings.shared.clickReactions { self.window.director.poke() }
-        }
+        interactions = Interactions(window: window, agent: agent, routines: routines)
+        interactions.openChat = { [weak self] prompt in self?.openBubbleChat(prompt) }
+        window.onTouch = { [weak self] part in self?.interactions.touch(part) }
+        window.onPet = { [weak self] in self?.interactions.pet() }
+        window.onRub = { [weak self] in self?.interactions.rub() }
         chat.onSend = { [weak self] text in
             guard let self else { return }
             if self.routines.life != .awake { self.routines.setManual(.awake) }
@@ -127,6 +128,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
             for step in plan.split(separator: ",") {
                 let p = step.split(separator: ":").compactMap { Double($0) }
                 if p.count == 2 { DispatchQueue.main.asyncAfter(deadline: .now() + p[0]) { Settings.shared.scale = p[1] } }
+            }
+        }
+        if let script = env["COMPANION_GESTURE_SCRIPT"] {   // e.g. "3:tap:face,5:tap:skirt,9:pet:head"
+            for step in script.split(separator: ",") {
+                let p = step.split(separator: ":", maxSplits: 2).map(String.init)
+                if p.count == 3, p[1] == "chat", let t = Double(p[0]) {          // "8:chat:Hello there"
+                    DispatchQueue.main.asyncAfter(deadline: .now() + t) { self.window.debugChatSubmit(p[2]) }
+                    continue
+                }
+                if p.count == 2, p[1] == "openchat", let t = Double(p[0]) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + t) { self.openBubbleChat("Let's chat~ what's on your mind?") }
+                    continue
+                }
+                guard p.count == 3, let t = Double(p[0]), let part = BodyPart(rawValue: p[2]) else { continue }
+                DispatchQueue.main.asyncAfter(deadline: .now() + t) { self.window.characterView.replay(p[1], on: part) }
             }
         }
         if let l = env["COMPANION_LIFE"], let life = Life(rawValue: l) { routines.setManual(life) }
@@ -208,7 +224,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
         statusItem.button?.title = "✦"
 
         let menu = NSMenu()
-        menu.addItem(item("Open Chat / Command Prompt", #selector(openChat), "t"))
+        menu.addItem(item("Chat", #selector(openChat), "t"))
+        menu.addItem(item("Chat History…", #selector(openChatHistory), ""))
         topItem = item("Always on Top", #selector(toggleTop), "")
         topItem.state = Settings.shared.alwaysOnTop ? .on : .off
         menu.addItem(topItem)
@@ -249,7 +266,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
         return i
     }
 
-    @objc private func openChat() { chat.present() }
+    @objc private func openChat() { openBubbleChat(ReactionLines.chatInvite.randomElement()!) }
+    @objc private func openChatHistory() { chat.present() }
+
+    /// Daily chat in the speech bubble: you type in the bubble, her replies appear in it.
+    private func openBubbleChat(_ prompt: String) {
+        if routines.life == .sleeping { routines.setManual(.awake) }
+        chat.append("Companion", prompt)
+        window.openChat(prompt) { [weak self] text in
+            guard let self else { return }
+            self.routines.noteInteraction()
+            self.chat.append("You", text)
+            Task { @MainActor in await self.agent.send(text) }
+        }
+    }
     @objc private func toggleTop() { Settings.shared.alwaysOnTop.toggle(); topItem.state = Settings.shared.alwaysOnTop ? .on : .off }
     @objc private func importModelAction() { importModel() }
     @objc private func downloadLive2D() { Live2DInstaller.run() }

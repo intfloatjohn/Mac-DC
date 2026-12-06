@@ -12,7 +12,9 @@ final class CompanionWindow: NSWindow {
     private var monitors: [Any] = []
 
     var director: CompanionRig { characterView.director }
-    var onPoke: (() -> Void)?
+    var onTouch: ((BodyPart) -> Void)?
+    var onPet: (() -> Void)?
+    var onRub: (() -> Void)?
     static let baseSize = NSSize(width: 420, height: 640)
     /// Height scales with the setting; width never drops below what the speech bubble needs.
     static func size(forScale k: CGFloat) -> NSSize {
@@ -63,10 +65,12 @@ final class CompanionWindow: NSWindow {
     }
 
     private func wire(_ view: CharacterView) {
-        view.onPoke = { [weak self] in
+        view.onTouch = { [weak self] part in
             guard let self else { return }
-            if let handler = self.onPoke { handler() } else { self.director.poke() }
+            if let handler = self.onTouch { handler(part) } else { self.director.react(to: part, intensity: 1) }
         }
+        view.onPet = { [weak self] in self?.onPet?() }
+        view.onRub = { [weak self] in self?.onRub?() }
         view.onDragStart = { [weak self] in self?.onDragStart?() }
     }
 
@@ -207,6 +211,27 @@ final class CompanionWindow: NSWindow {
     }
 
     var isAsking: Bool { bubble.isAsking }
+    var isChatting: Bool { bubble.isChatting }
+
+    /// Opens the daily-chat bubble (input box inside the speech bubble); the window takes focus while it is open.
+    func openChat(_ prompt: String, mood: Mood = .happy, onSend: @escaping (String) -> Void) {
+        director.setMood(mood)
+        director.speak(characters: prompt.count)
+        inputActive = true
+        ignoresMouseEvents = false
+        bubble.onChatSend = onSend
+        bubble.onChatClosed = { [weak self] in
+            guard let self, !self.bubble.isAsking else { return }
+            self.inputActive = false
+            if NSApp.keyWindow === self { NSApp.deactivate() }
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        makeKeyAndOrderFront(nil)
+        bubble.openChat(prompt, in: contentView!)
+    }
+
+    func endChat() { bubble.endChat() }
+    func debugChatSubmit(_ text: String) { bubble.debugSubmit(text) }
 
     func hideBubble() { bubble.hide() }
 

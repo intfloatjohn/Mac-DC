@@ -13,6 +13,8 @@ protocol CharacterRenderer: AnyObject {
     /// Encodes the character (and any offscreen passes it needs) using `pass` as the final target.
     func encode(into commandBuffer: MTLCommandBuffer, pass: MTLRenderPassDescriptor, viewSize: CGSize)
     func hitTest(viewPoint: CGPoint, viewSize: CGSize) -> Bool
+    /// What is under a view point: nil if nothing; otherwise the slot / hit-area name (if meaningful) and the model point.
+    func touchTarget(viewPoint: CGPoint, viewSize: CGSize) -> (name: String?, point: CGPoint)?
     /// Measures the current pose and frames the camera on it immediately.
     func frameCamera(viewSize: CGSize)
     func preloadTextures()
@@ -71,6 +73,14 @@ protocol CompanionRig: AnyObject {
     func startFalling()
     func landed()
     func setLife(_ new: Life, instant: Bool)
+    /// Standing-pose bounds in model space (for classifying touches by height).
+    var figureRect: CGRect { get }
+    /// Reaction to a touch on a body part; `intensity` 1…3 grows with repeated pokes.
+    func react(to part: BodyPart, intensity: Int)
+    func reactToPet()
+    func reactToRub()
+    /// A click while asleep that doesn't wake her yet.
+    func sleepMumble()
     /// Applies sitting-posture settings (seat height, leg bend…).
     func applyPosture(_ p: Posture)
     /// Whether this character may sit on windows (Lilith has a real sit pose; Live2D models do not).
@@ -81,6 +91,10 @@ protocol CompanionRig: AnyObject {
 
 extension CompanionRig {
     func setLife(_ new: Life) { setLife(new, instant: false) }
+    func react(to part: BodyPart, intensity: Int) { setMood(part.mood(intensity: intensity)) }
+    func reactToPet() { setMood(.happy) }
+    func reactToRub() { setMood(.shy) }
+    func sleepMumble() {}
 }
 
 /// What a rig may ask of the view that hosts it.

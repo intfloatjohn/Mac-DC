@@ -211,10 +211,11 @@ final class AgentController {
 
     /// Sends a user message. Messages that arrive while the agent is busy are queued and folded into its next step.
     /// `silentOnError` suppresses the "couldn't reach the model" bubble (used for the launch greeting).
-    func send(_ userText: String, silentOnError: Bool = false, dropIfNoop: Bool = false) async {
-        guard let actions else { return }
+    @discardableResult
+    func send(_ userText: String, silentOnError: Bool = false, dropIfNoop: Bool = false) async -> Bool {
+        guard let actions else { return false }
         pending.append(userText)
-        guard !busy else { return }
+        guard !busy else { return true }      // folded into the running turn
         busy = true
         actions.agentBusy(true)
         defer { busy = false; actions.agentBusy(false) }
@@ -237,7 +238,7 @@ final class AgentController {
                     let isNoop = text.trimmingCharacters(in: CharacterSet(charactersIn: ".!\"'` ")).uppercased() == "NOOP"
                     if isNoop && dropIfNoop && history.count == startIndex + 2 && pending.isEmpty {
                         history.removeLast(2)          // an uneventful check-in leaves no trace in the context
-                        return
+                        return true
                     }
                     if !text.isEmpty && !isNoop { actions.say(text, mood: .speaking) }
                     if pending.isEmpty { break } else { continue }
@@ -258,7 +259,9 @@ final class AgentController {
         } catch {
             history.removeLast(history.count - (history.lastIndex { ($0["role"] as? String) == "user" } ?? history.count))
             if !silentOnError { actions.say("Couldn't reach the model: \(error.localizedDescription)", mood: .sad) }
+            return false
         }
+        return true
     }
 
     /// Keep the context bounded: drop the oldest turns but never start with an orphaned tool result.

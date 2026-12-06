@@ -64,6 +64,7 @@ final class GenericSpineDirector: CompanionRig {
     var seatPoint: CGPoint { CGPoint(x: awakeRect.midX, y: awakeRect.minY) }
     var sitTop: CGFloat { awakeRect.maxY }
     var canPerch: Bool { false }
+    var figureRect: CGRect { awakeRect }
     var walksWhenMoving: Bool { true }
     var effectivePosture: Posture { Posture() }
     func applyPosture(_ p: Posture) {}

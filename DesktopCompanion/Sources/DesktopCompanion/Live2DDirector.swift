@@ -149,6 +149,19 @@ final class Live2DDirector: CompanionRig {
 
     func stopTalking() { talkRemaining = 0 }
 
+    var figureRect: CGRect { awakeRect }
+
+    func react(to part: BodyPart, intensity: Int) {
+        guard life != .sleeping else { return }
+        let m = part.mood(intensity: intensity)
+        mood = m; expressionAge = 0; idleClock = 0
+        if let e = moodExpression[m] { l2d_set_expression(self.m, e) }
+        // Prefer a motion group named after the part (e.g. "TapHead"), else any tap/action motion.
+        let named = groups.first { $0.name.lowercased().contains(part.rawValue) && $0.count > 0 }
+        if let g = named { _ = l2d_start_motion(self.m, g.name, Int32.random(in: 0..<Int32(g.count)), 2) }
+        else if life == .awake { playAction() }
+    }
+
     func poke() {
         guard life != .sleeping else { return }
         if let e = moodExpression[.shy] ?? moodExpression[.happy] { l2d_set_expression(m, e); mood = .shy; expressionAge = 0 }

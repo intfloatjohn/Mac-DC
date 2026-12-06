@@ -14,10 +14,17 @@ final class BubbleView: NSView, NSTextFieldDelegate {
     static let maxTextWidth: CGFloat = 280
 
     private(set) var isAsking = false
+    /// Daily-chat mode: the input box stays in the bubble and her replies appear above it.
+    private(set) var isChatting = false
+    var onChatSend: ((String) -> Void)?
+    var onChatClosed: (() -> Void)?
+    private var chatTimer: Timer?
+    private weak var chatParent: NSView?
     private var onAnswer: ((String?) -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        appearance = NSAppearance(named: .aqua)   // the bubble is always white: keep controls readable in dark mode
         wantsLayer = true
         alphaValue = 0
         isHidden = true
@@ -53,12 +60,18 @@ final class BubbleView: NSView, NSTextFieldDelegate {
     required init?(coder: NSCoder) { fatalError() }
 
     /// Plain speech should not swallow clicks; the asking UI must receive them.
-    override func hitTest(_ point: NSPoint) -> NSView? { isAsking ? super.hitTest(point) : nil }
+    override func hitTest(_ point: NSPoint) -> NSView? { (isAsking || isChatting) ? super.hitTest(point) : nil }
 
     // MARK: Speech
 
     func show(_ text: String, in parent: NSView, topInset: CGFloat = 8) {
         guard !isAsking else { return }   // never replace a pending question
+        if isChatting {                    // her reply in the chat bubble; the input box stays
+            layoutContent(text: text, choices: [], asking: true, in: parent, topInset: topInset)
+            present()
+            restartChatTimer()
+            return
+        }
         layoutContent(text: text, choices: [], asking: false, in: parent, topInset: topInset)
         present()
         hideTimer?.invalidate()
@@ -68,9 +81,61 @@ final class BubbleView: NSView, NSTextFieldDelegate {
     }
 
     func hide() {
-        guard !isAsking else { return }
+        guard !isAsking, !isChatting else { return }
         NSAnimationContext.runAnimationGroup({ $0.duration = 0.3; animator().alphaValue = 0 },
                                              completionHandler: { [weak self] in if self?.alphaValue == 0 { self?.isHidden = true } })
+    }
+
+    // MARK: Chatting
+
+    /// Opens the chat bubble: `prompt` on top, an input box below. Sends go to `onChatSend`; it closes on ✕, Esc
+    /// or after two quiet minutes.
+    func openChat(_ prompt: String, in parent: NSView, topInset: CGFloat = 8) {
+        guard !isAsking else { return }
+        hideTimer?.invalidate()
+        isChatting = true
+        chatParent = parent
+        field.stringValue = ""
+        field.placeholderString = "Say something…"
+        layoutContent(text: prompt, choices: [], asking: true, in: parent, topInset: topInset)
+        present()
+        window?.makeFirstResponder(field)
+        restartChatTimer()
+    }
+
+    /// Test hook: type `text` into the chat box and press Send.
+    func debugSubmit(_ text: String) {
+        guard isChatting else { return }
+        field.stringValue = text
+        submitField()
+    }
+
+    func endChat() {
+        guard isChatting else { return }
+        isChatting = false
+        chatTimer?.invalidate()
+        field.isHidden = true; sendButton.isHidden = true; closeButton.isHidden = true
+        window?.makeFirstResponder(nil)
+        hide()
+        onChatClosed?()
+    }
+
+    /// Shows a "thinking" placeholder while her reply is on its way.
+    private func showWaiting() {
+        guard let parent = chatParent else { return }
+        layoutContent(text: "…", choices: [], asking: true, in: parent, topInset: 8)
+    }
+
+    private func restartChatTimer() {
+        chatTimer?.invalidate()
+        chatTimer = Timer.scheduledTimer(withTimeInterval: 120, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.endChat() }
+        }
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        if selector == #selector(NSResponder.cancelOperation(_:)) { dismiss(); return true }   // Esc
+        return false
     }
 
     // MARK: Asking
@@ -81,6 +146,7 @@ final class BubbleView: NSView, NSTextFieldDelegate {
         if isAsking { finish(nil) }
         hideTimer?.invalidate()
         isAsking = true
+        if isChatting { isChatting = false; chatTimer?.invalidate(); onChatClosed?() }   // a question replaces the chat
         onAnswer = completion
         field.stringValue = ""
         field.placeholderString = placeholder ?? "Type your answer…"
@@ -108,10 +174,19 @@ final class BubbleView: NSView, NSTextFieldDelegate {
 
     @objc private func submitField() {
         let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !text.isEmpty { finish(text) }
+        guard !text.isEmpty else { return }
+        if isAsking { finish(text); return }
+        if isChatting {
+            field.stringValue = ""
+            showWaiting()
+            restartChatTimer()
+            onChatSend?(text)
+        }
     }
 
-    @objc private func dismiss() { finish(nil) }
+    @objc private func dismiss() {
+        if isAsking { finish(nil) } else if isChatting { endChat() }
+    }
 
     @objc private func choose(_ sender: NSButton) { finish(sender.title) }
 

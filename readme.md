@@ -21,7 +21,7 @@ On first launch, with no character installed, the app offers to:
 - **Download Live2D…**: fetches Live2D's Cubism SDK for Native from live2d.com after you accept Live2D's licenses, installs the free sample characters, then rebuilds and restarts itself with Live2D enabled (1–3 minutes). The same thing from the terminal: `scripts/setup-live2d.sh` (it downloads, installs and rebuilds).
 - **Import Model…**: pick a Spine 4.2 skeleton or a Live2D `.model3.json`.
 
-The app lives in the menu bar (✦): chat, settings, import, sleep/rest, quit.
+The app lives in the menu bar (✦): chat, chat history, settings, import, sleep/rest, quit.
 
 ### Build a Mac app (Mac-DC.app)
 
@@ -73,6 +73,8 @@ Both download `CubismSdkForNative-5-r.4.1.zip` from live2d.com, verify its SHA-2
 
 - **Rendering**: own Metal renderers on the official runtimes: [spine-c 4.2](https://github.com/EsotericSoftware/spine-runtimes) (meshes, clipping, blend modes, physics) and the Cubism Core + Framework (render order, clipping and inverted masks, multiply/screen colours, blend modes). Transparent click-through window: only the character itself takes clicks.
 - **AI agent** with tools: `say` (paced dialogue with moods), `ask_user` (input box and choice buttons in the bubble), `pause`, `hide_bubble`, `get_time`, `set_reminder`, `get_active_window`, `move_to` (moves there), `play_animation` / `list_animations`, music, and `run_command` (only after you approve the exact command). It always knows the date and time, its own state and schedule.
+- **Touch**: tap different body parts (head, face, chest, hands, skirt, legs) for different reactions; hold on the head for a head pat, swipe back and forth on it for a head rub; drag anywhere else to move her. Repeated pokes escalate from shy to annoyed, and the third quick click brings up a line of small talk (written by your AI model) or opens the chat bubble. While she sleeps, a click makes her mumble, three quick clicks wake her, and she dozes off again a few minutes after you stop.
+- **Chat in the bubble**: the input box sits inside her speech bubble and her replies appear there, like a daily chat; it stays open until you press ✕ or Esc or go quiet for two minutes (menu bar → Chat, ⌘T). The full log is in Chat History.
 - **Proactive loop**: checks in on an interval you choose and stays silent when there's nothing natural to say.
 - **Life**: idle fidgets, wandering, click reactions; Lilith moves by fading out and reappearing (her walk animations belong to her hide routine), imported Spine models use their `walk` animation, Live2D models waddle; sleep and rest hours; daylight tint (warm at dawn/dusk, blue at night).
 - **Sitting on windows** (Lilith): appears on the front window's top edge, rides along when you move it, hops to the next window, falls off if it closes. Live2D and imported Spine characters stay on the desktop.
@@ -119,10 +121,11 @@ DesktopCompanion/
 .build/release/DesktopCompanion --dump                         # Lilith: list skins & animations
 .build/release/DesktopCompanion --import path/to/model.skel    # import a model from the terminal
 .build/release/DesktopCompanion --check-ai                     # show the AI config, list models, send a test request
+.build/release/DesktopCompanion --touch-map spine:lilith       # which body part each spot of a character maps to
 .build/release/DesktopCompanion --snapshot-character out.png "live2d:/path/Model.model3.json" 1.5 "expression/Smile"
 .build/release/DesktopCompanion --test-window                  # a window that slides and closes (perch testing)
 COMPANION_DEMO=1 .build/release/DesktopCompanion               # scripted smoke test (Lilith)
-COMPANION_PERCH_LOG=1 / COMPANION_SETTINGS=<tab> / COMPANION_LIFE=sleeping|resting|awake / COMPANION_SCALE_AT="13:0.7,20:1.2"
+COMPANION_TOUCH_LOG=1 / COMPANION_GESTURE_SCRIPT="3:tap:face,6:pet:head,9:rub:head,12:openchat,14:chat:Hello" / COMPANION_PERCH_LOG=1 / COMPANION_SETTINGS=<tab> / COMPANION_LIFE=sleeping|resting|awake / COMPANION_SCALE_AT="13:0.7,20:1.2"
 ```
 
 ---
