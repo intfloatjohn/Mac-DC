@@ -15,6 +15,7 @@ final class Settings {
         "alwaysOnTop": true,
         "loopMinutes": 30.0,        // proactive agent check-in; 0 = off
         "maxSteps": 12,
+        "compactAfter": 40,         // summarise older conversation into memory past this many messages; 0 = just drop old ones
         "greetOnLaunch": true,
         "fidgets": true,
         "fidgetSeconds": 30.0,      // average gap between idle fidgets
@@ -22,9 +23,9 @@ final class Settings {
         "wander": false,
         "wanderMinutes": 10.0,
         "bubbleLinger": 1.0,
-        "perch": true,
-        "airThickness": 0.5,
-        "swing": 0.5,               // how strongly hair and dress react to being moved (0 = barely, 1 = a lot)        // 0 thin … 1 thick: falling speed, hair/dress drag and settling              // sit on top of the frontmost window
+        "perch": true,              // sit on top of the frontmost window
+        "airThickness": 0.5,        // 0 thin … 1 thick: falling speed, hair/dress drag and settling
+        "swing": 0.5,               // how strongly hair and dress react to being moved (0 = barely, 1 = a lot)
         "sleepEnabled": true,
         "sleepStart": 23 * 60,      // minutes after midnight
         "sleepEnd": 7 * 60,
@@ -73,6 +74,7 @@ final class Settings {
     var alwaysOnTop: Bool { get { get("alwaysOnTop") } set { put("alwaysOnTop", newValue) } }
     var loopMinutes: Double { get { get("loopMinutes") } set { put("loopMinutes", max(0, newValue)) } }
     var maxSteps: Int { get { get("maxSteps") } set { put("maxSteps", min(30, max(1, newValue))) } }
+    var compactAfter: Int { get { get("compactAfter") } set { put("compactAfter", min(200, max(0, newValue))) } }
     var greetOnLaunch: Bool { get { get("greetOnLaunch") } set { put("greetOnLaunch", newValue) } }
     var fidgets: Bool { get { get("fidgets") } set { put("fidgets", newValue) } }
     var fidgetSeconds: Double { get { get("fidgetSeconds") } set { put("fidgetSeconds", max(8, newValue)) } }

@@ -91,16 +91,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
         window = CompanionWindow(kit: kit)
         window.orderFrontRegardless()
 
-        chat = ChatPanel()
         agent = AgentController(actions: self)
+        chat = ChatPanel(store: agent.store)
         routines = Routines(window: window, agent: agent)
         routines.characterName = displayName(for: kit)
+        chat.characterName = routines.characterName
+        chat.onCompact = { [weak self] done in
+            guard let self else { return }
+            Task { @MainActor in
+                let n = await self.agent.compact(keep: 6)
+                done(n == nil ? "Couldn't reach the model to summarise." : n == 0 ? "Nothing to compact yet." : "Folded \(n!) messages into memory.")
+            }
+        }
+        chat.onClear = { [weak self] everything in
+            guard let self else { return }
+            if everything { self.agent.store.forgetEverything() } else { self.agent.store.clearLog() }
+        }
         characterObserver = NotificationCenter.default.addObserver(forName: .settingsChanged, object: nil, queue: .main) { [weak self] n in
             let key = n.userInfo?["key"] as? String
             MainActor.assumeIsolated {
                 guard let self else { return }
                 if key == "character" { self.switchCharacter() }
-                if key == "persona", let n = Persona.name(in: self.persona) { self.routines.characterName = n; self.updateAwayItem() }
+                if key == "persona", let n = Persona.name(in: self.persona) { self.routines.characterName = n; self.chat.characterName = n; self.updateAwayItem() }
                 if key == "posture" || key == "*" {
                     self.window.director.applyPosture(Settings.shared.posture(for: Settings.shared.character))
                     self.window.updateSeatGuide()
@@ -138,6 +150,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
                 DispatchQueue.main.asyncAfter(deadline: .now() + t) {
                     switch p[1] {
                     case "chat": self.openChat()
+                    case "history": self.openChatHistory()
                     case "say": self.say("Reminder: stretch your legs!", mood: .happy)
                     default: self.toggleAway()
                     }
@@ -211,6 +224,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
             routines.perch.cancel(pauseFor: 8)
             window.setCharacter(kit)
             routines.characterName = displayName(for: kit)
+            // Each character has her own conversation and memory.
+            let store = ChatStore(character: Settings.shared.character)
+            agent.useStore(store)
+            chat.store = store
+            chat.characterName = routines.characterName
             if routines.posturePreview { setPosturePreview(false) }
             routines.reapplyLife()
             settingsWindow?.refresh()
@@ -352,7 +370,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
         if awake {
             let line = ReactionLines.goodbye.randomElement()!
             window.say(line, mood: .happy)
-            chat.append("Companion", line)
+            chat.append(.companion, line)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.6, execute: go)
         } else {
             go()
@@ -368,7 +386,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
             guard let self, self.routines.life == .awake else { return }
             let line = ReactionLines.comeBack.randomElement()!
             self.window.say(line, mood: .happy)
-            self.chat.append("Companion", line)
+            self.chat.append(.companion, line)
         }, at: 0) }
         guard window.isAway, !window.isTravelling else { return }   // still walking off: comes back when gone
         window.arrive(walk: routines.life == .awake) { [weak self] in
@@ -390,11 +408,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
     /// Daily chat in the speech bubble: you type in the bubble, her replies appear in it.
     private func openBubbleChat(_ prompt: String) {
         if routines.life == .sleeping { routines.setManual(.awake) }
-        chat.append("Companion", prompt)
+        chat.append(.companion, prompt)
         window.openChat(prompt) { [weak self] text in
             guard let self else { return }
             self.routines.noteInteraction()
-            self.chat.append("You", text)
+            self.chat.append(.user, text)
             Task { @MainActor in await self.agent.send(text, summons: true) }
         }
     }
@@ -433,7 +451,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
     // MARK: CompanionActions
 
     func say(_ text: String, mood: Mood) {
-        chat.append("Companion", text)
+        chat.append(.companion, text)
         // Away: only answers to the user and reminders bring her back; anything else just goes into the chat history.
         if routines.away && !agent.turnSummons { return }
         // Something to say while she is away (a reminder, a chat reply): she comes back to say it.
@@ -463,7 +481,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
         if routines.away && !agent.turnSummons { return nil }
         if routines.away { await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in callBack(greet: false) { c.resume() } } }
         if routines.life == .sleeping { routines.setManual(.awake) }
-        chat.append("Companion", question + (choices.isEmpty ? "" : "  [\(choices.joined(separator: " / "))]"))
+        chat.append(.companion, question + (choices.isEmpty ? "" : "  [\(choices.joined(separator: " / "))]"))
         askID += 1
         let id = askID
         return await withCheckedContinuation { (c: CheckedContinuation<String?, Never>) in
@@ -487,7 +505,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
         guard let c = askContinuation else { return }
         askContinuation = nil
         window.endAsk()
-        if let answer, !fromChat { chat.append("You", answer) }
+        if let answer, !fromChat { chat.append(.user, answer) }
         c.resume(returning: answer)
     }
 

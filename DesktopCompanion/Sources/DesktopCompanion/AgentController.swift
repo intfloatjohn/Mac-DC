@@ -52,9 +52,22 @@ struct AgentConfig {
         NotificationCenter.default.post(name: .settingsChanged, object: nil, userInfo: ["key": "agentConfig"])
     }
 
+    /// The chat-completions URL for what the user typed: a full …/chat/completions URL is used as is; a bare host
+    /// ("https://api.example.com") gets /v1/chat/completions, and a …/v1 base gets /chat/completions.
+    static func chatURL(_ baseURL: String) -> URL? {
+        let trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard var url = URL(string: trimmed), url.scheme != nil, url.host != nil else { return nil }
+        let path = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        if path.hasSuffix("chat/completions") || path.hasSuffix("completions") { return url }
+        if path.isEmpty { url.appendPathComponent("v1") }
+        url.appendPathComponent("chat")
+        url.appendPathComponent("completions")
+        return url
+    }
+
     /// OpenAI-compatible model list for an endpoint (…/chat/completions → …/models).
     static func fetchModels(baseURL: String, apiKey: String) async throws -> [String] {
-        guard var url = URL(string: baseURL) else { throw URLError(.badURL) }
+        guard var url = chatURL(baseURL) else { throw URLError(.badURL) }
         if url.lastPathComponent == "completions" { url.deleteLastPathComponent() }
         if url.lastPathComponent == "chat" { url.deleteLastPathComponent() }
         url.appendPathComponent("models")
@@ -71,7 +84,7 @@ struct AgentConfig {
 
     /// Sends a one-word request; returns nil on success or an error description.
     static func test(baseURL: String, model: String, apiKey: String) async -> String? {
-        guard let url = URL(string: baseURL) else { return "The base URL is not a valid URL." }
+        guard let url = chatURL(baseURL) else { return "The base URL is not a valid URL." }
         var req = URLRequest(url: url, timeoutInterval: 30)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -83,6 +96,10 @@ struct AgentConfig {
             if let http = resp as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
                 let body = String(decoding: data.prefix(300), as: UTF8.self)
                 return "HTTP \(http.statusCode): \(body)"
+            }
+            // A 200 web page (e.g. the site's home page) is not an API answer.
+            guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any], json["choices"] != nil else {
+                return "\(url.absoluteString) answered, but not with an OpenAI-compatible chat completion. Check the base URL (it usually ends in /v1 or /v1/chat/completions)."
             }
             return nil
         } catch {
@@ -138,7 +155,14 @@ final class AgentController {
     private var config = AgentConfig.load()
     private var configObserver: NSObjectProtocol?
     private weak var actions: CompanionActions?
-    private var history: [[String: Any]] = []
+    /// The character's saved conversation (context, memory, log); swapped when the character changes.
+    var store = ChatStore(character: Settings.shared.character)
+    private var history: [[String: Any]] {
+        get { store.context }
+        set { store.context = newValue }
+    }
+    /// True while older messages are being summarised into memory.
+    private(set) var isCompacting = false
     private var pending: [String] = []       // messages that arrived while the agent was busy
     private var busy = false
     private var reminders: [UUID: Task<Void, Never>] = [:]
@@ -172,6 +196,9 @@ final class AgentController {
         }
         text += "\n\nCurrent local date and time: " + Self.timeDescription()
         if let ctx = actions?.agentContext, !ctx.isEmpty { text += "\n" + ctx }
+        if !store.summary.isEmpty {
+            text += "\n\n## What you remember from earlier conversations with the user\n" + store.summary
+        }
         return ["role": "system", "content": text]
     }
 
@@ -232,7 +259,7 @@ final class AgentController {
         busy = true
         turnSummons = false
         actions.agentBusy(true)
-        defer { busy = false; turnSummons = false; actions.agentBusy(false) }
+        defer { busy = false; turnSummons = false; store.save(); actions.agentBusy(false) }
 
         let startIndex = history.count
         do {
@@ -266,7 +293,7 @@ final class AgentController {
                     history.append(["role": "tool", "tool_call_id": call["id"] as? String ?? "", "content": result])
                 }
             }
-            trimHistory()
+            await compactIfNeeded()
             if !pending.isEmpty {   // messages that arrived after the last step: answer them too
                 let next = pending.removeFirst()
                 Task { await self.send(next) }
@@ -280,10 +307,101 @@ final class AgentController {
     }
 
     /// Keep the context bounded: drop the oldest turns but never start with an orphaned tool result.
+    /// (Fallback when compaction is off or the model can't be reached.)
     private func trimHistory() {
         guard history.count > 60 else { return }
         history.removeFirst(history.count - 50)
         while let first = history.first, (first["role"] as? String) != "user" { history.removeFirst() }
+    }
+
+    // MARK: Compaction (memory)
+
+    /// Auto-compact: once the context passes the limit (Settings → Agent), older messages are summarised into memory.
+    private func compactIfNeeded() async {
+        let limit = Settings.shared.compactAfter
+        guard limit > 0 else { trimHistory(); return }
+        let size = history.reduce(0) { $0 + ((try? JSONSerialization.data(withJSONObject: $1))?.count ?? 0) }
+        guard history.count > limit || size > 60_000 else { return }
+        // Keep the recent part verbatim (at most half the limit, so the next turns don't compact again right away).
+        if await compact(keep: max(4, min(12, limit / 2))) == nil { trimHistory() }
+    }
+
+    /// Summarises everything except the last `keep` messages (cut at a user message, so no tool exchange is split)
+    /// into the memory summary. Returns the number of messages folded in, or nil if the model couldn't be reached.
+    @discardableResult
+    func compact(keep: Int) async -> Int? {
+        guard !isCompacting else { return 0 }
+        let start = max(1, history.count - keep)
+        let cut = history.indices.first { $0 >= start && (history[$0]["role"] as? String) == "user" } ?? history.count
+        let old = Array(history[..<cut])
+        guard !old.isEmpty else { return 0 }
+        isCompacting = true
+        defer { isCompacting = false }
+        var transcript = Self.transcript(old)
+        if transcript.count > 40_000 { transcript = "…" + transcript.suffix(40_000) }
+        let instructions = """
+        You keep the long-term memory of a desktop companion character who chats with the user. Merge the \
+        conversation excerpt into the current memory. Keep what matters later: facts about the user (name, work, \
+        habits, likes, plans, mood), what the two of you agreed or promised, reminders asked for, ongoing topics, \
+        running jokes, how the user likes to be treated. Drop greetings, small talk and anything already outdated. \
+        Write short bullet points, at most 200 words, in the language the conversation mostly uses, about "the user" \
+        and "you" (the character). Output only the memory.
+        """
+        let prompt = "Current memory:\n" + (store.summary.isEmpty ? "(empty)" : store.summary)
+            + "\n\nConversation excerpt (oldest first):\n" + transcript
+        do {
+            let reply = try await complete(messages: [["role": "system", "content": instructions], ["role": "user", "content": prompt]],
+                                           tools: nil)
+            let text = (reply["content"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return nil }
+            // Messages may have been added while the summary was being written; drop only the ones summarised.
+            history.removeFirst(min(cut, history.count))
+            history = ChatStore.sanitized(history)
+            store.summary = text
+            store.save()
+            return old.count
+        } catch {
+            return nil
+        }
+    }
+
+    /// Plain-text version of messages for the summariser.
+    private static func transcript(_ messages: [[String: Any]]) -> String {
+        var lines: [String] = []
+        var callNames: [String: String] = [:]
+        for m in messages {
+            let role = m["role"] as? String ?? ""
+            let content = (m["content"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            switch role {
+            case "user":
+                lines.append(content.hasPrefix("[") ? "(event) " + content : "User: " + content)
+            case "assistant":
+                if !content.isEmpty && content.uppercased() != "NOOP" { lines.append("You: " + content) }
+                for call in (m["tool_calls"] as? [[String: Any]]) ?? [] {
+                    let f = call["function"] as? [String: Any] ?? [:]
+                    let name = f["name"] as? String ?? "?"
+                    if let id = call["id"] as? String { callNames[id] = name }
+                    let args = parseArgs(f["arguments"])
+                    switch name {
+                    case "say": lines.append("You: " + (args["text"] as? String ?? ""))
+                    case "ask_user": lines.append("You asked: " + (args["question"] as? String ?? ""))
+                    case "set_reminder": lines.append("(you set a reminder: \(args["note"] as? String ?? "") in \(args["minutes"] ?? "?") min)")
+                    case "pause", "hide_bubble", "get_time": break
+                    default: lines.append("(you used \(name))")
+                    }
+                }
+            case "tool":
+                if let id = m["tool_call_id"] as? String, callNames[id] == "ask_user" { lines.append("User answered: " + content) }
+            default: break
+            }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// Switches to another character's saved conversation.
+    func useStore(_ s: ChatStore) {
+        store.save()
+        store = s
     }
 
     private static func parseArgs(_ raw: Any?) -> [String: Any] {
@@ -294,14 +412,18 @@ final class AgentController {
     }
 
     private func complete() async throws -> [String: Any] {
-        guard let url = URL(string: config.baseURL) else { throw URLError(.badURL) }
+        try await complete(messages: [systemMessage()] + history, tools: tools)
+    }
+
+    private func complete(messages: [[String: Any]], tools: [[String: Any]]?) async throws -> [String: Any] {
+        guard let url = AgentConfig.chatURL(config.baseURL) else { throw URLError(.badURL) }
         var req = URLRequest(url: url, timeoutInterval: 120)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if !config.apiKey.isEmpty { req.setValue("Bearer \(config.apiKey)", forHTTPHeaderField: "Authorization") }
-        req.httpBody = try JSONSerialization.data(withJSONObject: [
-            "model": config.model, "messages": [systemMessage()] + history, "tools": tools
-        ] as [String: Any])
+        var body: [String: Any] = ["model": config.model, "messages": messages]
+        if let tools { body["tools"] = tools }
+        req.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         let (data, resp) = try await URLSession.shared.data(for: req)
         if let http = resp as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {

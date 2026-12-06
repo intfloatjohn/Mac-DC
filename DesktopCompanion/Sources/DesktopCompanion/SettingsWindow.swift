@@ -429,10 +429,12 @@ final class SettingsWindow: NSWindow, NSTextFieldDelegate {
             [label("Check in every"), slider(0, 120, s.loopMinutes, step: 5,
                 format: { $0 == 0 ? "Off" : "\(Int($0)) min" }) { Settings.shared.loopMinutes = $0 }],
             [label("Max steps per turn"), stepper(s.maxSteps, 1, 30, suffix: "steps") { Settings.shared.maxSteps = $0 }],
+            [label("Auto-compact after"), slider(0, 120, Double(s.compactAfter), step: 10,
+                format: { $0 == 0 ? "Off" : "\(Int($0)) messages" }) { Settings.shared.compactAfter = Int($0) }],
             [label(""), check("Greet me when the app starts", s.greetOnLaunch) { Settings.shared.greetOnLaunch = $0 }],
             [label(""), button("Check in now") { self.actions.checkIn() }],
             [label("Model"), NSTextField(labelWithString: "\(cfg.model)  @  \(host)  (change in AI Model)")],
-        ], note: "The agent loop wakes the companion on this interval so she can decide whether to say or do something (she stays quiet if there's nothing natural to say). It pauses while she's resting or asleep.")
+        ], note: "The agent loop wakes the companion on this interval so she can decide whether to say or do something (she stays quiet if there's nothing natural to say). It pauses while she's resting or asleep. Auto-compact: once the conversation gets this long, the older part is summarised into her memory (kept per character; see Chat History, where you can also compact or clear it). Off = the oldest messages are simply dropped.")
     }
 
     private func behavior() -> NSView {
