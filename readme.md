@@ -53,7 +53,7 @@ Pick the character in **Settings → Appearance → Character**. Switching is li
 
 | Kind | How to add | Notes |
 |------|-----------|-------|
-| **Live2D** (`.model3.json`) | Download Live2D (installs 7 sample models), or **Import Model…** | Needs the Cubism SDK (see below). Idle/tap motions, expressions (names in English, Chinese or Japanese, e.g. `smile`, `脸红`, `生气`, `泪`), pose toggles (`姿势…`) as gestures, physics, eye blink, lip sync, eyes and head follow the mouse. Body parts for touches are found by moving the model's head and face parameters (no hit areas or readable part names needed); models without motions react with procedural nods, tilts, shakes and hops. |
+| **Live2D** (`.model3.json`) | Download Live2D (installs 7 sample models), or **Import Model…** | Needs the Cubism SDK (see below). Idle/tap motions, expressions (names in English, Chinese or Japanese, e.g. `smile`, `脸红`, `生气`, `泪`), pose toggles (`姿势…`) as gestures, physics, eye blink, lip sync, eyes and head follow the mouse. Body parts for touches are found by moving the model's head and face parameters (no hit areas or readable part names needed); models without motions react with procedural nods, tilts, shakes and hops. **Generate Motions** (Settings → Appearance) writes a set of motions for the current Live2D model (see [Making Live2D motions](#making-live2d-motions)). |
 | **Spine 4.2** (`.skel` / `.json` + `.atlas` + images) | **Import Model…** or `DesktopCompanion --import model.skel` | Animations are chosen by the words in their names: `idle` (front-facing preferred; no idle → setup pose; `fly`/`float` loops count as idle), `walk`/`trot`/`run` (uses `…-left`/`…-right` variants when present, otherwise mirrors), `talk`, mood words (`happy`, `laugh`, `wave`, `sad`, `cry`, `angry`, `surprise`, `jump`, `blush`, `think`…), `sleep`, `sit`, `blink`; death/hit animations are never used; the rest become idle fidgets. Skins: a `full…` preset if present, otherwise one skin per category for customization rigs (`eyes/…`, `hair/…`, `clothes/…`). Regular and premultiplied atlases both work. Tested with the official Spine examples (spineboy, celestial-circus, chibi-stickers, goblins, mix-and-match, hero, raptor, alien, owl, dragon, sack, stretchyman). |
 | **Lilith** (Spine) | Place `Lilith.skel`, `Lilith.atlas`, `Lilith*.png` in `Assets/Spine/` | The original character this app was built around. Her art comes from a commercial game and is **not** included. She has the full behaviour set: sleeping in bed, resting on a sofa, sitting on windows, 146 animations. |
 
@@ -61,6 +61,16 @@ Imported models are copied into `Assets/Spine/<Name>/` or `Assets/Live2D/<Name>/
 
 ### Persona (who the AI plays)
 Each character can have a Markdown **character card** that goes into every AI request, so the model knows who it is roleplaying: personality, way of speaking, background, relationship with you, things to avoid. Edit it in **Settings → Persona** (Save / Revert / Open in Editor). It is stored with the model as `persona.md` in its folder (`persona.txt`, `character.md` or `README.md` there are read too), or `Assets/Spine/Lilith.persona.md` for Lilith. The first `# Heading` becomes the character's name. Importing a model creates a fill-in template. To remove one, pick it in Settings → Appearance and press **Remove…** (its folder goes to the Trash). The app bundle's own models are copied to Application Support only once, so removed ones stay removed.
+
+### Making Live2D motions
+
+Many Live2D models (Nahida, for example) ship with only expressions and no motions. Pick the character and press **Settings → Appearance → Generate Motions** (or run `DesktopCompanion --make-motions "live2d:/path/Model.model3.json"`). Mac-DC writes 15 `.motion3.json` files into the model's `motions_macdc/` folder and registers them in the `model3.json` (the original is kept as `model3.json.bak`; the model's own motions stay):
+
+- **Idle** loops: a gentle sway, looking around, humming along.
+- **Touch reactions**, one per body part: `TapHead` (happy nod), `TapFace` (shy, blushing), `TapChest` (startled), `TapHand` (waves a gesture), `TapSkirt` (angry head shake), `TapLeg` (hop).
+- **Fidget**: thinking, yawning, giggling, stretching, glowing, striking a pose.
+
+The motions use the standard Cubism parameters (head angle, eyes, brows, mouth) plus the model's own expressions where they exist: blush, stars, tears, anger, glow and `姿势…`/pose layers become part of the motions, so a model with a hands-clasped pose expression clasps her hands when she is shy. Parameters driven by physics are left to physics. Running it again replaces the generated set.
 
 ### Live2D setup
 
@@ -88,7 +98,7 @@ Both download `CubismSdkForNative-5-r.4.1.zip` from live2d.com, verify its SHA-2
 
 | Tab | Contents |
 |-----|----------|
-| Appearance | Character, Import Model, Download Live2D, size 40–160 %, bubble linger, keep above windows |
+| Appearance | Character, Import Model, Download Live2D, Generate Motions (Live2D), size 40–160 %, bubble linger, keep above windows |
 | Posture | Lilith's seat height on windows, with a live preview and window-edge guide |
 | AI Model | Provider presets, base URL, model (with Fetch models), API key, Save, Test connection |
 | Agent | Check-in interval (off / 5–120 min), max tool steps per turn, greet on launch, check in now |
@@ -115,7 +125,7 @@ DesktopCompanion/
         ├── AppDelegate.swift, Routines.swift, Perch.swift, Settings*.swift, AgentController.swift, …
         ├── Character.swift        # renderer/rig protocols, camera, character catalog + import
         ├── SpineRenderer.swift, CompanionDirector.swift (Lilith), GenericSpineDirector.swift (imported Spine)
-        ├── Live2DRenderer.swift, Live2DDirector.swift, Live2DInstaller.swift
+        ├── Live2DRenderer.swift, Live2DDirector.swift, Live2DInstaller.swift, MotionMaker.swift
         └── CompanionWindow.swift, CharacterView.swift, BubbleView.swift, ChatPanel.swift
 ```
 
@@ -127,6 +137,8 @@ DesktopCompanion/
 .build/release/DesktopCompanion --check-ai                     # show the AI config, list models, send a test request
 .build/release/DesktopCompanion --touch-map spine:lilith       # which body part each spot of a character maps to
 .build/release/DesktopCompanion --snapshot-character out.png "live2d:/path/Model.model3.json" 1.5 "expression/Smile"
+.build/release/DesktopCompanion --make-motions "live2d:/path/Model.model3.json"   # write idle/touch/fidget motions
+.build/release/DesktopCompanion --param-sheet "live2d:/path/Model.model3.json" outdir  # min|default|max image per parameter
 .build/release/DesktopCompanion --test-window                  # a window that slides and closes (perch testing)
 COMPANION_DEMO=1 .build/release/DesktopCompanion               # scripted smoke test (Lilith)
 COMPANION_TOUCH_LOG=1 / COMPANION_GESTURE_SCRIPT="3:tap:face,6:pet:head,9:rub:head,12:drag:chest,16:throw:chest,20:openchat,22:chat:Hello" / COMPANION_PERCH_LOG=1 / COMPANION_SETTINGS=<tab> / COMPANION_LIFE=sleeping|resting|awake / COMPANION_SCALE_AT="13:0.7,20:1.2"

@@ -213,6 +213,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
         window.showSeatGuide(on)
     }
 
+    /// Settings → Appearance → Generate Motions: idle loops, touch reactions and fidgets for a Live2D model.
+    private func generateMotions() -> String {
+        #if canImport(CLive2D)
+        let id = Settings.shared.character
+        guard id.hasPrefix("live2d:"), let r = window.characterView.renderer as? Live2DRenderer else { return "Pick a Live2D character first." }
+        do {
+            let result = try MotionMaker.generate(modelJSON: URL(fileURLWithPath: String(id.dropFirst(7))), parameters: r.parameters)
+            switchCharacter()                                   // reload so the new motions are used
+            return "Wrote \(result.written.count) motions (" + result.groups.sorted { $0.key < $1.key }.map { "\($0.key) ×\($0.value)" }.joined(separator: ", ") + ") into the model's motions_macdc folder and registered them. The original model3.json is kept as model3.json.bak."
+        } catch {
+            return "Couldn't generate motions: \(error.localizedDescription)"
+        }
+        #else
+        return "This build has no Live2D support."
+        #endif
+    }
+
     private func notice(_ text: String) {
         let a = NSAlert()
         a.messageText = "Mac-DC"
@@ -311,6 +328,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
             canPerch: { [weak self] in self?.window.director.canPerch ?? false },
             importModel: { [weak self] in self?.importModel() },
             downloadLive2D: { Live2DInstaller.run() },
+            generateMotions: { [weak self] in self?.generateMotions() ?? "" },
             posturePreview: { [weak self] on in self?.setPosturePreview(on) },
             isPreviewing: { [weak self] in self?.routines.posturePreview ?? false })) }
         settingsWindow?.present()

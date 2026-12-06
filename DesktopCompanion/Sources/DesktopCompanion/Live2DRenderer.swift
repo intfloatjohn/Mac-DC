@@ -428,6 +428,14 @@ final class Live2DRenderer: CharacterRenderer {
         }
     }
 
+    typealias Parameter = Live2DRendererParameter
+    var parameters: [Parameter] {
+        (0..<Int(l2d_parameter_count(model))).map { i in
+            Parameter(id: String(cString: l2d_parameter_id(model, Int32(i))), min: l2d_parameter_min(model, Int32(i)),
+                      max: l2d_parameter_max(model, Int32(i)), def: l2d_parameter_default(model, Int32(i)))
+        }
+    }
+
     var expressionNames: [String] {
         (0..<Int(l2d_expression_count(model))).map { String(cString: l2d_expression_name(model, Int32($0))) }
     }

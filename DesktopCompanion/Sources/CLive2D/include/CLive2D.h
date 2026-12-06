@@ -39,6 +39,13 @@ void l2d_clear_offsets(L2DModel *m);
 /// Wind acting on the physics simulation (hair, clothes), in physics units (gravity is (0, -1)).
 void l2d_set_physics_wind(L2DModel *m, float x, float y);
 
+// Parameters (core): ids and ranges
+int l2d_parameter_count(L2DModel *m);
+const char *l2d_parameter_id(L2DModel *m, int i);
+float l2d_parameter_min(L2DModel *m, int i);
+float l2d_parameter_max(L2DModel *m, int i);
+float l2d_parameter_default(L2DModel *m, int i);
+
 // Textures
 int l2d_texture_count(L2DModel *m);
 const char *l2d_texture_path(L2DModel *m, int i);          // absolute path

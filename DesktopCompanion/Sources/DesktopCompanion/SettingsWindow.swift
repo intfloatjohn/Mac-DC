@@ -12,6 +12,8 @@ struct SettingsActions {
     var canPerch: () -> Bool
     var importModel: () -> Void
     var downloadLive2D: () -> Void
+    /// Writes motions for the current Live2D character and reloads it; returns a status line.
+    var generateMotions: () -> String
     var posturePreview: (Bool) -> Void
     var isPreviewing: () -> Bool
 }
@@ -199,6 +201,15 @@ final class SettingsWindow: NSWindow, NSTextFieldDelegate {
         }
         var views: [NSView] = [popup, button("Import Model…") { [weak self] in self?.actions.importModel() }, remove]
         if !CharacterCatalog.live2DAvailable { views.append(button("Download Live2D…") { [weak self] in self?.actions.downloadLive2D() }) }
+        if Settings.shared.character.hasPrefix("live2d:") {
+            views.append(button("Generate Motions") { [weak self] in
+                guard let self else { return }
+                let a = NSAlert()
+                a.messageText = "Motions"
+                a.informativeText = self.actions.generateMotions()
+                a.beginSheetModal(for: self)
+            })
+        }
         let st = NSStackView(views: views)
         st.spacing = 8
         return st

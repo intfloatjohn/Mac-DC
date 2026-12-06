@@ -1,6 +1,9 @@
 import AppKit
 import Metal
 import ImageIO
+#if canImport(CLive2D)
+import CLive2D
+#endif
 
 if CommandLine.arguments.contains("--dump") {
     do { try SpineCharacter(directory: Assets.url("Spine")).dump() } catch { print("error:", error) }
@@ -105,6 +108,57 @@ if let i = CommandLine.arguments.firstIndex(of: "--touch-map"), CommandLine.argu
         if line.contains(where: { $0 != " " }) { print(line) }
     }
     for p in BodyPart.allCases { print(p.rawValue, "←", (names[p] ?? []).sorted().prefix(8).joined(separator: ", ")) }
+    exit(0)
+}
+
+if let i = CommandLine.arguments.firstIndex(of: "--make-motions"), CommandLine.arguments.count > i + 1 {
+    // --make-motions <live2d id> : write idle / touch / fidget motions for a Live2D model and register them
+    #if canImport(CLive2D)
+    guard let dev = MTLCreateSystemDefaultDevice() else { exit(1) }
+    let id = CommandLine.arguments[i + 1]
+    let kit = try CharacterCatalog.make(id, device: dev)
+    guard let r = kit.renderer as? Live2DRenderer else { print("not a Live2D model"); exit(1) }
+    let result = try MotionMaker.generate(modelJSON: URL(fileURLWithPath: String(id.dropFirst(7))), parameters: r.parameters)
+    print("wrote \(result.written.count) motions:", result.groups.sorted { $0.key < $1.key }.map { "\($0.key)×\($0.value)" }.joined(separator: ", "))
+    #endif
+    exit(0)
+}
+
+if let i = CommandLine.arguments.firstIndex(of: "--param-sheet"), CommandLine.arguments.count > i + 2 {
+    // --param-sheet <live2d id> <out dir> : per parameter, an image (min | default | max) and how much it changes
+    #if canImport(CLive2D)
+    guard let dev = MTLCreateSystemDefaultDevice() else { exit(1) }
+    let kit = try CharacterCatalog.make(CommandLine.arguments[i + 1], device: dev)
+    guard let r = kit.renderer as? Live2DRenderer else { print("not a Live2D model"); exit(1) }
+    let out = URL(fileURLWithPath: CommandLine.arguments[i + 2]); try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+    let size = CGSize(width: 360, height: 600), W = 360, H = 600
+    r.update(0); r.frameCamera(viewSize: size)
+    func render(_ id: String?, _ off: Float) -> [UInt8] {
+        l2d_clear_offsets(r.model); if let id { l2d_add_offset(r.model, id, off) }; l2d_update(r.model, 0)
+        return r.renderOffscreen(width: W, height: H, viewSize: size, clear: MTLClearColor(red: 1, green: 1, blue: 1, alpha: 1))!
+    }
+    let base = render(nil, 0)
+    for p in r.parameters {
+        let lo = render(p.id, p.min - p.def), hi = render(p.id, p.max - p.def)
+        var changed = 0, minX = W, minY = H, maxX = 0, maxY = 0
+        for y in 0..<H { for x in 0..<W {
+            let o = (y * W + x) * 4
+            let d = max(abs(Int(lo[o]) - Int(base[o])) + abs(Int(lo[o+1]) - Int(base[o+1])), abs(Int(hi[o]) - Int(base[o])) + abs(Int(hi[o+1]) - Int(base[o+1])))
+            if d > 40 { changed += 1; minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y) }
+        } }
+        print(String(format: "%@ range %.1f…%.1f def %.1f  changed %5d px  box y %3d–%3d x %3d–%3d", p.id, p.min, p.max, p.def, changed, minY, maxY, minX, maxX))
+        guard changed > 30 else { continue }
+        // side-by-side strip: min | default | max
+        var strip = [UInt8](repeating: 255, count: W * 3 * H * 4)
+        for (k, img) in [lo, base, hi].enumerated() { for y in 0..<H { for x in 0..<W {
+            let s = (y * W + x) * 4, d = (y * W * 3 + k * W + x) * 4
+            strip[d] = img[s]; strip[d+1] = img[s+1]; strip[d+2] = img[s+2]; strip[d+3] = 255 } } }
+        let ctx = CGContext(data: &strip, width: W * 3, height: H, bitsPerComponent: 8, bytesPerRow: W * 3 * 4, space: CGColorSpaceCreateDeviceRGB(),
+                            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
+        let dest = CGImageDestinationCreateWithURL(out.appendingPathComponent("\(p.id).png") as CFURL, "public.png" as CFString, 1, nil)!
+        CGImageDestinationAddImage(dest, ctx.makeImage()!, nil); CGImageDestinationFinalize(dest)
+    }
+    #endif
     exit(0)
 }
 

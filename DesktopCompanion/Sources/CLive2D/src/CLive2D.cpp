@@ -151,7 +151,7 @@ struct L2DModel : public CubismUserModel {
                 std::vector<csmByte> b = readFile(dir + setting->GetMotionFileName(group, i));
                 if (b.empty()) continue;
                 CubismMotion *m = static_cast<CubismMotion *>(LoadMotion(b.data(), (csmSizeInt)b.size(), name.c_str(), NULL, NULL, setting, group, i));
-                if (!m) continue;
+                if (!m) { fprintf(stderr, "Live2D: could not load motion %s\n", setting->GetMotionFileName(group, i)); continue; }
                 m->SetEffectIds(eyeBlinkIds, lipSyncIds);
                 motions[name] = m;
             }
@@ -258,6 +258,12 @@ void l2d_set_eyes(L2DModel *m, float open, float weight) { m->eyeOpen = open; m-
 void l2d_add_offset(L2DModel *m, const char *id, float v) { m->offsets[id] = v; }
 void l2d_clear_offsets(L2DModel *m) { m->offsets.clear(); }
 void l2d_set_physics_wind(L2DModel *m, float x, float y) { m->setWind(x, y); }
+
+int l2d_parameter_count(L2DModel *m) { return csmGetParameterCount(m->core()); }
+const char *l2d_parameter_id(L2DModel *m, int i) { return csmGetParameterIds(m->core())[i]; }
+float l2d_parameter_min(L2DModel *m, int i) { return csmGetParameterMinimumValues(m->core())[i]; }
+float l2d_parameter_max(L2DModel *m, int i) { return csmGetParameterMaximumValues(m->core())[i]; }
+float l2d_parameter_default(L2DModel *m, int i) { return csmGetParameterDefaultValues(m->core())[i]; }
 
 int l2d_texture_count(L2DModel *m) { return (int)m->texturePaths.size(); }
 const char *l2d_texture_path(L2DModel *m, int i) { return m->texturePaths[i].c_str(); }
