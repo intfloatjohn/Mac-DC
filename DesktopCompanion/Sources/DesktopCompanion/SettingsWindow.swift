@@ -45,7 +45,7 @@ final class SettingsWindow: NSWindow, NSTextFieldDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    func selectTab(_ i: Int) { (contentView as? NSTabView)?.selectTabViewItem(at: min(max(i, 0), 5)) }
+    func selectTab(_ i: Int) { (contentView as? NSTabView)?.selectTabViewItem(at: min(max(i, 0), 6)) }
 
     /// Rebuilds the pages (e.g. after the character changed), keeping the selected tab.
     func refresh() {
@@ -61,7 +61,7 @@ final class SettingsWindow: NSWindow, NSTextFieldDelegate {
         binders.removeAll()
         let tabs = NSTabView(frame: NSRect(x: 0, y: 0, width: 560, height: 500))
         tabs.autoresizingMask = [.width, .height]
-        for (name, page) in [("Appearance", appearance()), ("Posture", posturePage()), ("Agent", agent()), ("Behavior", behavior()),
+        for (name, page) in [("Appearance", appearance()), ("Posture", posturePage()), ("AI Model", modelPage()), ("Agent", agent()), ("Behavior", behavior()),
                              ("Schedule", schedule()), ("Awareness", awareness())] {
             let item = NSTabViewItem(identifier: name)
             item.label = name
@@ -232,6 +232,117 @@ final class SettingsWindow: NSWindow, NSTextFieldDelegate {
         ], note: "Moves Lilith up or down where she sits on a window's top edge. Use Preview to see it live.")
     }
 
+    // MARK: AI model connection
+
+    private struct Provider { let name: String; let url: String; let model: String; let needsKey: Bool }
+    private static let providers = [
+        Provider(name: "DeepSeek", url: "https://api.deepseek.com/chat/completions", model: "deepseek-chat", needsKey: true),
+        Provider(name: "OpenAI", url: "https://api.openai.com/v1/chat/completions", model: "", needsKey: true),
+        Provider(name: "OpenRouter", url: "https://openrouter.ai/api/v1/chat/completions", model: "", needsKey: true),
+        Provider(name: "Ollama (local)", url: "http://localhost:11434/v1/chat/completions", model: "llama3.1", needsKey: false),
+    ]
+
+    private func modelPage() -> NSView {
+        let cfg = AgentConfig.load()
+        let urlField = NSTextField(string: cfg.baseURL)
+        urlField.widthAnchor.constraint(equalToConstant: 340).isActive = true
+        urlField.placeholderString = "https://…/chat/completions"
+        let modelBox = NSComboBox()
+        modelBox.stringValue = cfg.model
+        modelBox.completes = true
+        modelBox.numberOfVisibleItems = 12
+        modelBox.widthAnchor.constraint(equalToConstant: 230).isActive = true
+        let keySecure = NSSecureTextField(string: cfg.apiKey)
+        let keyPlain = NSTextField(string: cfg.apiKey)
+        for f in [keySecure, keyPlain] { f.widthAnchor.constraint(equalToConstant: 340).isActive = true; f.placeholderString = "API key (leave empty for local servers)" }
+        keyPlain.isHidden = true
+        var key: String { keyPlain.isHidden ? keySecure.stringValue : keyPlain.stringValue }
+
+        let status = NSTextField(wrappingLabelWithString: "")
+        status.preferredMaxLayoutWidth = 340
+        status.font = .systemFont(ofSize: 11)
+        func setStatus(_ text: String, ok: Bool?) {
+            status.stringValue = text
+            status.textColor = ok == nil ? .secondaryLabelColor : (ok! ? .systemGreen : .systemRed)
+        }
+
+        // Provider presets fill in the URL (and a default model).
+        let provider = NSPopUpButton()
+        provider.addItem(withTitle: "Custom")
+        for p in Self.providers { provider.addItem(withTitle: p.name) }
+        if let i = Self.providers.firstIndex(where: { $0.url == cfg.baseURL }) { provider.selectItem(at: i + 1) }
+        bind(provider) { c in
+            let i = (c as! NSPopUpButton).indexOfSelectedItem - 1
+            guard i >= 0 else { return }
+            let p = Self.providers[i]
+            urlField.stringValue = p.url
+            modelBox.stringValue = p.model
+            modelBox.removeAllItems()
+            setStatus(p.needsKey ? "Enter your \(p.name) API key, then Save." : "No key needed for a local server. Save when ready.", ok: nil)
+        }
+
+        let showKey = NSButton(checkboxWithTitle: "Show", target: nil, action: nil)
+        bind(showKey) { c in
+            let show = (c as! NSButton).state == .on
+            if show { keyPlain.stringValue = keySecure.stringValue } else { keySecure.stringValue = keyPlain.stringValue }
+            keyPlain.isHidden = !show; keySecure.isHidden = show
+        }
+        let keyRow = NSStackView(views: [keySecure, keyPlain, showKey])
+        keyRow.spacing = 8
+
+        let fetch = button("Fetch models") {
+            setStatus("Asking the server for its models…", ok: nil)
+            let url = urlField.stringValue, k = key
+            Task { @MainActor in
+                do {
+                    let models = try await AgentConfig.fetchModels(baseURL: url, apiKey: k)
+                    modelBox.removeAllItems()
+                    modelBox.addItems(withObjectValues: models)
+                    setStatus(models.isEmpty ? "The server listed no models; type the name instead." : "\(models.count) models found; pick one from the list.", ok: !models.isEmpty)
+                } catch {
+                    setStatus("Couldn't list models (\(error.localizedDescription)). You can still type the model name.", ok: false)
+                }
+            }
+        }
+        let modelRow = NSStackView(views: [modelBox, fetch])
+        modelRow.spacing = 8
+
+        let save = button("Save") {
+            let url = urlField.stringValue.trimmingCharacters(in: .whitespaces)
+            let model = modelBox.stringValue.trimmingCharacters(in: .whitespaces)
+            guard URL(string: url)?.scheme?.hasPrefix("http") == true else { setStatus("The base URL must start with http:// or https://", ok: false); return }
+            guard !model.isEmpty else { setStatus("Enter a model name (or use Fetch models).", ok: false); return }
+            do {
+                try AgentConfig.save(baseURL: url, model: model, apiKey: key.trimmingCharacters(in: .whitespacesAndNewlines))
+                setStatus("Saved. The companion uses it from the next message.", ok: true)
+            } catch {
+                setStatus("Couldn't save: \(error.localizedDescription)", ok: false)
+            }
+        }
+        let test = button("Test connection") {
+            setStatus("Testing…", ok: nil)
+            let url = urlField.stringValue, model = modelBox.stringValue, k = key
+            Task { @MainActor in
+                if let err = await AgentConfig.test(baseURL: url, model: model, apiKey: k) { setStatus("Failed: \(err)", ok: false) }
+                else { setStatus("Connected: \(model) answered.", ok: true) }
+            }
+        }
+        let buttons = NSStackView(views: [save, test])
+        buttons.spacing = 8
+
+        var note = "Any OpenAI-compatible Chat Completions endpoint with tool calling works. Settings are saved to \(AgentConfig.fileURL.path) (readable only by you); the key is never sent anywhere except that endpoint."
+        let overrides = AgentConfig.environmentOverrides
+        if !overrides.isEmpty { note += " Note: environment variables \(overrides.joined(separator: ", ")) are set and override these values while the app runs." }
+        return page([
+            [label("Provider"), provider],
+            [label("Base URL"), urlField],
+            [label("Model"), modelRow],
+            [label("API key"), keyRow],
+            [label(""), buttons],
+            [label(""), status],
+        ], note: note)
+    }
+
     private func agent() -> NSView {
         let cfg = AgentConfig.load()
         let host = URL(string: cfg.baseURL)?.host ?? cfg.baseURL
@@ -241,8 +352,8 @@ final class SettingsWindow: NSWindow, NSTextFieldDelegate {
             [label("Max steps per turn"), stepper(s.maxSteps, 1, 30, suffix: "steps") { Settings.shared.maxSteps = $0 }],
             [label(""), check("Greet me when the app starts", s.greetOnLaunch) { Settings.shared.greetOnLaunch = $0 }],
             [label(""), button("Check in now") { self.actions.checkIn() }],
-            [label("Model"), NSTextField(labelWithString: "\(cfg.model)  @  \(host)")],
-        ], note: "The agent loop wakes the companion on this interval so she can decide whether to say or do something (she stays quiet if there's nothing natural to say). It pauses while she's resting or asleep. Model and endpoint are set in config.json.")
+            [label("Model"), NSTextField(labelWithString: "\(cfg.model)  @  \(host)  (change in AI Model)")],
+        ], note: "The agent loop wakes the companion on this interval so she can decide whether to say or do something (she stays quiet if there's nothing natural to say). It pauses while she's resting or asleep.")
     }
 
     private func behavior() -> NSView {

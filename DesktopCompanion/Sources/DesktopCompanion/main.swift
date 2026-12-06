@@ -60,6 +60,22 @@ if let i = CommandLine.arguments.firstIndex(of: "--import"), CommandLine.argumen
     exit(0)
 }
 
+if CommandLine.arguments.contains("--check-ai") {
+    // Checks the configured AI endpoint: lists models and sends a tiny test request.
+    let cfg = AgentConfig.load()
+    print("config file:", AgentConfig.fileURL.path)
+    print("endpoint:", cfg.baseURL, " model:", cfg.model, " key:", cfg.apiKey.isEmpty ? "(none)" : "set (\(cfg.apiKey.count) chars)")
+    let done = DispatchSemaphore(value: 0)
+    Task {
+        do { let m = try await AgentConfig.fetchModels(baseURL: cfg.baseURL, apiKey: cfg.apiKey); print("models:", m.joined(separator: ", ")) }
+        catch { print("models: unavailable (\(error.localizedDescription))") }
+        if let err = await AgentConfig.test(baseURL: cfg.baseURL, model: cfg.model, apiKey: cfg.apiKey) { print("test: FAILED —", err) } else { print("test: OK") }
+        done.signal()
+    }
+    done.wait()
+    exit(0)
+}
+
 final class OffscreenHost: CharacterHost { func screenPoint(model: CGPoint) -> CGPoint { .zero } }
 
 if let i = CommandLine.arguments.firstIndex(of: "--snapshot-character") {

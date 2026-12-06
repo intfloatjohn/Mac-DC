@@ -35,7 +35,9 @@ The script builds the release binary, draws the app icon, bundles whatever is in
 
 ### Connect an AI model
 
-Copy `config.example.json` to `config.json` (in `DesktopCompanion/`) and fill in your endpoint, model and key:
+Open **Settings → AI Model**: pick a provider (DeepSeek, OpenAI, OpenRouter, Ollama or custom), check the base URL, choose a model (**Fetch models** lists what the endpoint offers), enter your API key, then **Save** and **Test connection**. Changes apply from the next message, no restart needed. `DesktopCompanion --check-ai` does the same check from the terminal.
+
+Settings are stored in a private `config.json` (mode 600): `~/Library/Application Support/Mac-DC/config.json` for the app, otherwise next to the sources. You can also write it by hand from `config.example.json`:
 
 ```json
 { "baseURL": "https://api.deepseek.com/chat/completions", "model": "deepseek-chat", "apiKey": "YOUR_API_KEY" }
@@ -82,6 +84,7 @@ Both download `CubismSdkForNative-5-r.4.1.zip` from live2d.com, verify its SHA-2
 |-----|----------|
 | Appearance | Character, Import Model, Download Live2D, size 40–160 %, bubble linger, keep above windows |
 | Posture | Lilith's seat height on windows, with a live preview and window-edge guide |
+| AI Model | Provider presets, base URL, model (with Fetch models), API key, Save, Test connection |
 | Agent | Check-in interval (off / 5–120 min), max tool steps per turn, greet on launch, check in now |
 | Behavior | Idle fidgets, click reactions, sit on windows, wandering |
 | Schedule | Sleep hours, rest hours, daylight tint (sunrise/sunset, strength), wake/rest/sleep now |
@@ -115,6 +118,7 @@ DesktopCompanion/
 ```bash
 .build/release/DesktopCompanion --dump                         # Lilith: list skins & animations
 .build/release/DesktopCompanion --import path/to/model.skel    # import a model from the terminal
+.build/release/DesktopCompanion --check-ai                     # show the AI config, list models, send a test request
 .build/release/DesktopCompanion --snapshot-character out.png "live2d:/path/Model.model3.json" 1.5 "expression/Smile"
 .build/release/DesktopCompanion --test-window                  # a window that slides and closes (perch testing)
 COMPANION_DEMO=1 .build/release/DesktopCompanion               # scripted smoke test (Lilith)

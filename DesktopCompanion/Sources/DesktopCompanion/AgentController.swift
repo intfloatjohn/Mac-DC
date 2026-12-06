@@ -18,13 +18,82 @@ struct AgentConfig {
     - Only use `run_command` when really needed; the user must approve each command.
     """
 
+    private static var candidatePaths: [URL] {
+        [Assets.supportDirectory.appendingPathComponent("config.json"),   // used by Mac-DC.app
+         URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("config.json"),
+         Assets.root.deletingLastPathComponent().appendingPathComponent("config.json")]
+    }
+
+    /// The config file in use (or the one Save will create): the first that exists, else the default location.
+    static var fileURL: URL {
+        if let existing = candidatePaths.first(where: { FileManager.default.fileExists(atPath: $0.path) }) { return existing }
+        return Assets.isAppBundle ? Assets.supportDirectory.appendingPathComponent("config.json")
+                                  : Assets.root.deletingLastPathComponent().appendingPathComponent("config.json")
+    }
+
+    /// Environment variables that override the file (shown as a warning in Settings).
+    static var environmentOverrides: [String] {
+        let env = ProcessInfo.processInfo.environment
+        return ["COMPANION_BASE_URL", "COMPANION_MODEL", "COMPANION_API_KEY", "OPENAI_API_KEY"].filter { env[$0] != nil }
+    }
+
+    /// Saves endpoint, model and key into the config file (other keys are kept; the file stays private, mode 600)
+    /// and tells the agent to reload.
+    static func save(baseURL: String, model: String, apiKey: String) throws {
+        let url = fileURL
+        var dict = ((try? Data(contentsOf: url)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
+        dict["baseURL"] = baseURL
+        dict["model"] = model
+        dict["apiKey"] = apiKey
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let data = try JSONSerialization.data(withJSONObject: dict, options: [.prettyPrinted, .sortedKeys])
+        try data.write(to: url, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        NotificationCenter.default.post(name: .settingsChanged, object: nil, userInfo: ["key": "agentConfig"])
+    }
+
+    /// OpenAI-compatible model list for an endpoint (…/chat/completions → …/models).
+    static func fetchModels(baseURL: String, apiKey: String) async throws -> [String] {
+        guard var url = URL(string: baseURL) else { throw URLError(.badURL) }
+        if url.lastPathComponent == "completions" { url.deleteLastPathComponent() }
+        if url.lastPathComponent == "chat" { url.deleteLastPathComponent() }
+        url.appendPathComponent("models")
+        var req = URLRequest(url: url, timeoutInterval: 20)
+        if !apiKey.isEmpty { req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization") }
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        if let http = resp as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw NSError(domain: "Agent", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode)"])
+        }
+        let json = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let items = (json?["data"] as? [[String: Any]]) ?? (json?["models"] as? [[String: Any]]) ?? []
+        return items.compactMap { ($0["id"] as? String) ?? ($0["name"] as? String) }.sorted()
+    }
+
+    /// Sends a one-word request; returns nil on success or an error description.
+    static func test(baseURL: String, model: String, apiKey: String) async -> String? {
+        guard let url = URL(string: baseURL) else { return "The base URL is not a valid URL." }
+        var req = URLRequest(url: url, timeoutInterval: 30)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !apiKey.isEmpty { req.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization") }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["model": model, "max_tokens": 5,
+                                                                    "messages": [["role": "user", "content": "Say hi."]]])
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            if let http = resp as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                let body = String(decoding: data.prefix(300), as: UTF8.self)
+                return "HTTP \(http.statusCode): \(body)"
+            }
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
     static func load() -> AgentConfig {
         var cfg = AgentConfig()
         let fm = FileManager.default
-        let paths = [Assets.supportDirectory.appendingPathComponent("config.json"),   // used by Mac-DC.app
-                     URL(fileURLWithPath: fm.currentDirectoryPath).appendingPathComponent("config.json"),
-                     Assets.root.deletingLastPathComponent().appendingPathComponent("config.json")]
-        if let url = paths.first(where: { fm.fileExists(atPath: $0.path) }),
+        if let url = candidatePaths.first(where: { fm.fileExists(atPath: $0.path) }),
            let data = try? Data(contentsOf: url),
            let d = try? JSONDecoder().decode(Partial.self, from: data) {
             cfg.baseURL = d.baseURL ?? cfg.baseURL
@@ -64,7 +133,8 @@ protocol CompanionActions: AnyObject {
 
 @MainActor
 final class AgentController {
-    private let config = AgentConfig.load()
+    private var config = AgentConfig.load()
+    private var configObserver: NSObjectProtocol?
     private weak var actions: CompanionActions?
     private var history: [[String: Any]] = []
     private var pending: [String] = []       // messages that arrived while the agent was busy
@@ -73,7 +143,13 @@ final class AgentController {
 
     var isBusy: Bool { busy }
 
-    init(actions: CompanionActions) { self.actions = actions }
+    init(actions: CompanionActions) {
+        self.actions = actions
+        configObserver = NotificationCenter.default.addObserver(forName: .settingsChanged, object: nil, queue: .main) { [weak self] n in
+            guard (n.userInfo?["key"] as? String) == "agentConfig" else { return }
+            MainActor.assumeIsolated { self?.config = AgentConfig.load() }   // takes effect from the next request
+        }
+    }
 
     // MARK: Time
 
