@@ -81,6 +81,12 @@ protocol CompanionRig: AnyObject {
     func reactToRub()
     /// A click while asleep that doesn't wake her yet.
     func sleepMumble()
+    /// The window moved by (dx, dy) model units this frame at velocity (vx, vy) units/s; `air` 0…1 = air thickness.
+    /// Drives hair/clothes physics so they trail, stream and settle like they move through air.
+    func worldMotion(dx: CGFloat, dy: CGFloat, vx: CGFloat, vy: CGFloat, air: CGFloat)
+    /// Being carried by the mouse (dangling) / put down without a fall.
+    func startDragged()
+    func stopDragged()
     /// Applies sitting-posture settings (seat height, leg bend…).
     func applyPosture(_ p: Posture)
     /// Whether this character may sit on windows (Lilith has a real sit pose; Live2D models do not).
@@ -95,6 +101,9 @@ extension CompanionRig {
     func reactToPet() { setMood(.happy) }
     func reactToRub() { setMood(.shy) }
     func sleepMumble() {}
+    func worldMotion(dx: CGFloat, dy: CGFloat, vx: CGFloat, vy: CGFloat, air: CGFloat) {}
+    func startDragged() {}
+    func stopDragged() {}
 }
 
 /// What a rig may ask of the view that hosts it.

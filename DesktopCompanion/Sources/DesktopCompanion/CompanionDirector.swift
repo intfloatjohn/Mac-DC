@@ -326,12 +326,15 @@ final class CompanionDirector: CompanionRig {
     }
 
     func startFalling() {
+        guard life == .awake else { return }
         perched = false; isWalking = false
         stopTalking()
         character.set("stand_casual_falling", track: 0, loop: true, mix: 0.1)
     }
 
     func landed() {
+        isDragged = false
+        guard life == .awake else { return }
         playBody("stand_casual_falled")
         character.set("emoji_surprise_2", track: 1, loop: false, mix: 0.2)
         mood = .surprised; expressionAge = 0
@@ -380,6 +383,26 @@ final class CompanionDirector: CompanionRig {
         character.set("emoji_smile_5", track: 1, loop: false, mix: 0.2)
         mood = .shy; expressionAge = 0; idleClock = 0
         if life == .awake && !perched && !isWalking { playBody("stand_casual_shy_giggle") }
+    }
+
+    func worldMotion(dx: CGFloat, dy: CGFloat, vx: CGFloat, vy: CGFloat, air: CGFloat) {
+        character.applyWorldMotion(dx: Float(dx), dy: Float(dy), vx: Float(vx), vy: Float(vy), air: Float(air))
+    }
+
+    private(set) var isDragged = false
+
+    func startDragged() {
+        guard life == .awake else { return }
+        isDragged = true
+        perched = false
+        stopTalking()
+        character.set("stand_casual_falling", track: 0, loop: true, mix: 0.15)   // dangling while carried
+    }
+
+    func stopDragged() {
+        guard isDragged else { return }
+        isDragged = false
+        character.set(idleName, track: 0, loop: true, mix: 0.3)
     }
 
     func sleepMumble() {

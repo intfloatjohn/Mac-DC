@@ -22,7 +22,8 @@ final class Settings {
         "wander": false,
         "wanderMinutes": 10.0,
         "bubbleLinger": 1.0,
-        "perch": true,              // sit on top of the frontmost window
+        "perch": true,
+        "airThickness": 0.5,        // 0 thin … 1 thick: falling speed, hair/dress drag and settling              // sit on top of the frontmost window
         "sleepEnabled": true,
         "sleepStart": 23 * 60,      // minutes after midnight
         "sleepEnd": 7 * 60,
@@ -76,6 +77,7 @@ final class Settings {
     var fidgetSeconds: Double { get { get("fidgetSeconds") } set { put("fidgetSeconds", max(8, newValue)) } }
     var clickReactions: Bool { get { get("clickReactions") } set { put("clickReactions", newValue) } }
     var perch: Bool { get { get("perch") } set { put("perch", newValue) } }
+    var airThickness: Double { get { get("airThickness") } set { put("airThickness", min(1, max(0, newValue))) } }
     var wander: Bool { get { get("wander") } set { put("wander", newValue) } }
     var wanderMinutes: Double { get { get("wanderMinutes") } set { put("wanderMinutes", max(1, newValue)) } }
     var bubbleLinger: Double { get { get("bubbleLinger") } set { put("bubbleLinger", min(4, max(0.4, newValue))) } }

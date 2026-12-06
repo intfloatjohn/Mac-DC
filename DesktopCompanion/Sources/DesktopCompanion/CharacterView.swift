@@ -41,6 +41,7 @@ final class CharacterView: MTKView, MTKViewDelegate, CharacterHost {
         let dt = Float(min(now - lastTime, 0.1))
         lastTime = now
         renderer.viewSize = bounds.size
+        (window as? CompanionWindow)?.motionTick(dt)
         director.tick(dt)
         renderer.update(dt)
         guard let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
@@ -84,6 +85,7 @@ final class CharacterView: MTKView, MTKViewDelegate, CharacterHost {
     }
 
     override func mouseDown(with event: NSEvent) {
+        if let w = window as? CompanionWindow, w.isFalling { w.cancelFall() }   // caught mid-air
         downPoint = screenPoint(event)
         lastPoint = downPoint
         dragOffset = event.locationInWindow
@@ -134,7 +136,10 @@ final class CharacterView: MTKView, MTKViewDelegate, CharacterHost {
             } else if moved > 4 {
                 gesture = .drag
             }
-            if gesture == .drag { holdTimer?.invalidate(); dragged = true; onDragStart?() }
+            if gesture == .drag {
+                holdTimer?.invalidate(); dragged = true; onDragStart?()
+                (window as? CompanionWindow)?.beginCarry()
+            }
         }
         if gesture == .drag { window.setFrameOrigin(NSPoint(x: p.x - dragOffset.x, y: p.y - dragOffset.y)) }
     }
@@ -165,6 +170,25 @@ final class CharacterView: MTKView, MTKViewDelegate, CharacterHost {
                                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                                context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
         }
+        if kind == "drag" || kind == "throw" {
+            // Grab, carry up and sideways (screen coordinates), then let go.
+            let start = window.convertPoint(toScreen: inWindow)
+            func at(_ screen: NSPoint, _ type: NSEvent.EventType) -> NSEvent {
+                NSEvent.mouseEvent(with: type, location: window.convertPoint(fromScreen: screen), modifierFlags: [],
+                                   timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                   context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+            }
+            mouseDown(with: at(start, .leftMouseDown))
+            let steps = 36, dist = kind == "throw" ? CGFloat(520) : CGFloat(220)
+            for i in 1...steps {
+                let t = CGFloat(i) / CGFloat(steps)
+                let p = NSPoint(x: start.x - dist * t, y: start.y + 330 * sin(t * .pi / 2))
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.016 * Double(i)) { self.mouseDragged(with: at(p, .leftMouseDragged)) }
+            }
+            let end = NSPoint(x: start.x - dist, y: start.y + 330)
+            DispatchQueue.main.asyncAfter(deadline: .now() + (kind == "throw" ? 0.016 * Double(steps + 1) : 1.6)) { self.mouseUp(with: at(end, .leftMouseUp)) }
+            return
+        }
         mouseDown(with: ev(.leftMouseDown))
         switch kind {
         case "pet":
@@ -183,7 +207,7 @@ final class CharacterView: MTKView, MTKViewDelegate, CharacterHost {
     override func mouseUp(with event: NSEvent) {
         holdTimer?.invalidate()
         switch gesture {
-        case .drag: (window as? CompanionWindow)?.clampToScreen(animated: true)
+        case .drag: (window as? CompanionWindow)?.endCarry()
         case .undecided: onTouch?(downPart)
         case .pet, .rub: break
         }

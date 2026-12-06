@@ -11,6 +11,7 @@
 #include <Motion/CubismMotionQueueEntry.hpp>
 #include <Effect/CubismEyeBlink.hpp>
 #include <Effect/CubismBreath.hpp>
+#include <Physics/CubismPhysics.hpp>
 #include <Rendering/CubismRenderer.hpp>
 #include <Live2DCubismCore.hpp>
 
@@ -215,6 +216,12 @@ struct L2DModel : public CubismUserModel {
 
     const csmModel *core() { return _model->GetModel(); }
     int motionFinished() { return _motionManager->IsFinished() ? 1 : 0; }
+    void setWind(float x, float y) {
+        if (!_physics) return;
+        CubismPhysics::Options o = _physics->GetOptions();
+        o.Wind.X = x; o.Wind.Y = y;
+        _physics->SetOptions(o);
+    }
     void setExpression(const char *name) {
         if (!name) { _expressionManager->StopAllMotions(); return; }
         auto it = expressions.find(name);
@@ -250,6 +257,7 @@ void l2d_set_lipsync(L2DModel *m, float v) { m->lip = v; }
 void l2d_set_eyes(L2DModel *m, float open, float weight) { m->eyeOpen = open; m->eyeWeight = weight; }
 void l2d_add_offset(L2DModel *m, const char *id, float v) { m->offsets[id] = v; }
 void l2d_clear_offsets(L2DModel *m) { m->offsets.clear(); }
+void l2d_set_physics_wind(L2DModel *m, float x, float y) { m->setWind(x, y); }
 
 int l2d_texture_count(L2DModel *m) { return (int)m->texturePaths.size(); }
 const char *l2d_texture_path(L2DModel *m, int i) { return m->texturePaths[i].c_str(); }

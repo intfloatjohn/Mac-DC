@@ -36,6 +36,8 @@ void l2d_set_eyes(L2DModel *m, float open, float weight);
 /// Adds `value * weight` to a parameter after physics (e.g. "ParamAngleZ" for a sleepy tilt). Cleared by l2d_clear_offsets.
 void l2d_add_offset(L2DModel *m, const char *paramId, float value);
 void l2d_clear_offsets(L2DModel *m);
+/// Wind acting on the physics simulation (hair, clothes), in physics units (gravity is (0, -1)).
+void l2d_set_physics_wind(L2DModel *m, float x, float y);
 
 // Textures
 int l2d_texture_count(L2DModel *m);

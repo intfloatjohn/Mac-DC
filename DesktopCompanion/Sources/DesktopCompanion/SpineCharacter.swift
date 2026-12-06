@@ -80,10 +80,37 @@ final class SpineCharacter {
         print("version:", data.pointee.version.map { String(cString: $0) } ?? "?")
         print("size: \(data.pointee.width) x \(data.pointee.height)  bones: \(data.pointee.bonesCount) slots: \(data.pointee.slotsCount)")
         print("skins (\(skinNames.count)):", skinNames.joined(separator: ", "))
+        let pc = Int(data.pointee.physicsConstraintsCount)
+        if pc > 0 {
+            let all = (0..<pc).map { data.pointee.physicsConstraints[$0]!.pointee }
+            func r(_ k: KeyPath<spPhysicsConstraintData, Float>) -> String { let v = all.map { $0[keyPath: k] }; return String(format: "%.2f…%.2f", v.min()!, v.max()!) }
+            print("physics constraints: \(pc)  damping \(r(\.damping))  strength \(r(\.strength))  inertia \(r(\.inertia))  wind \(r(\.wind))  gravity \(r(\.gravity))  mass⁻¹ \(r(\.massInverse))  limit \(r(\.limit))  refScale \(data.pointee.referenceScale)")
+        }
         print("animations (\(animationNames.count)):")
         for i in 0..<Int(data.pointee.animationsCount) {
             let a = data.pointee.animations[i]!.pointee
             print(String(format: "  %@ %.2fs", String(cString: a.name), a.duration))
+        }
+    }
+
+    // MARK: Moving through air
+
+    /// Tells the physics constraints the skeleton moved (so hair/dress trail behind), adds wind against the motion
+    /// and lift while falling, and scales damping with air thickness (0.5 = as authored).
+    func applyWorldMotion(dx: Float, dy: Float, vx: Float, vy: Float, air: Float) {
+        if dx != 0 || dy != 0 { spSkeleton_physicsTranslate(skeleton, dx, dy) }
+        let n = Int(skeleton.pointee.physicsConstraintsCount)
+        guard n > 0, let list = skeleton.pointee.physicsConstraints else { return }
+        let exponent = 0.4 + 1.2 * air
+        let drag = 0.04 * air                            // how hard the air pushes per unit of speed
+        let wind = max(-600, min(600, -vx * drag))
+        let lift = max(-600, min(600, vy * drag))
+        for i in 0..<n {
+            guard let c = list[i] else { continue }
+            let d = c.pointee.data.pointee
+            c.pointee.damping = powf(d.damping, exponent)
+            c.pointee.wind = d.wind + wind
+            c.pointee.gravity = d.gravity + lift
         }
     }
 

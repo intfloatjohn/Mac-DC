@@ -107,6 +107,96 @@ final class CompanionWindow: NSWindow {
         updateSeatGuide()
     }
 
+    // MARK: Body motion: air physics, being carried, falling
+
+    private var lastMotionOrigin: NSPoint?
+    private var velocity = CGVector.zero          // window velocity, points/s (smoothed)
+    private var fallVelocity: CGVector?
+    private var fallStartY: CGFloat = 0
+    private var fallCompletion: ((CGFloat) -> Void)?
+    private(set) var isCarried = false
+
+    var isFalling: Bool { fallVelocity != nil }
+
+    /// Called every frame by the character view.
+    func motionTick(_ dt: Float) {
+        let dt = CGFloat(max(1.0 / 240, min(dt, 0.05)))
+        let air = CGFloat(Settings.shared.airThickness)
+        if var v = fallVelocity { stepFall(&v, dt: dt, air: air) }
+        let o = frame.origin
+        defer { lastMotionOrigin = o }
+        guard let last = lastMotionOrigin else { return }
+        var d = CGVector(dx: o.x - last.x, dy: o.y - last.y)
+        // Fades/teleports and screen jumps are not motion through air.
+        if alphaValue < 0.5 || hypot(d.dx, d.dy) > 400 { d = .zero; velocity = .zero }
+        let k: CGFloat = 0.35
+        velocity = CGVector(dx: velocity.dx + (d.dx / dt - velocity.dx) * k, dy: velocity.dy + (d.dy / dt - velocity.dy) * k)
+        let s = CGFloat(characterView.renderer.camera.scale)
+        guard s > 0 else { return }
+        director.worldMotion(dx: d.dx / s, dy: d.dy / s, vx: velocity.dx / s, vy: velocity.dy / s, air: air)
+    }
+
+    /// Picked up by the mouse.
+    func beginCarry() {
+        cancelFall()
+        isCarried = true
+        director.startDragged()
+    }
+
+    /// Let go: falls if she is above the floor (keeping the throw), otherwise is just put down.
+    func endCarry() {
+        isCarried = false
+        let floor = visibleFrame.minY
+        if frame.origin.y > floor + 4 {
+            let throwV = CGVector(dx: max(-2500, min(2500, velocity.dx)), dy: max(-2500, min(2500, velocity.dy)))
+            fall(initialVelocity: throwV) { [weak self] height in
+                guard let self else { return }
+                if height > 60 { self.director.landed() } else { self.director.stopDragged() }
+            }
+        } else {
+            director.stopDragged()
+            clampToScreen(animated: true)
+        }
+    }
+
+    /// Falls under gravity with air drag (air thickness: thin air falls fast, thick air floats down) until she
+    /// reaches the floor; `completion` gets the height fallen (points).
+    func fall(initialVelocity: CGVector = .zero, completion: @escaping (CGFloat) -> Void) {
+        fallVelocity = initialVelocity
+        fallStartY = frame.origin.y
+        fallCompletion = completion
+    }
+
+    func cancelFall() {
+        fallVelocity = nil
+        fallCompletion = nil
+    }
+
+    private func stepFall(_ v: inout CGVector, dt: CGFloat, air: CGFloat) {
+        let gravity: CGFloat = 2600                    // points/s²
+        let drag = 0.3 + 3.4 * air                      // per second; terminal speed = gravity / drag
+        v.dy -= gravity * dt
+        v.dx -= v.dx * drag * dt
+        v.dy -= v.dy * drag * dt
+        let vis = visibleFrame
+        var o = NSPoint(x: frame.origin.x + v.dx * dt, y: frame.origin.y + v.dy * dt)
+        let minX = vis.minX - 60, maxX = vis.maxX - frame.width + 60
+        if o.x < minX { o.x = minX; v.dx = 0 } else if o.x > maxX { o.x = maxX; v.dx = 0 }
+        if o.y + frame.height > vis.maxY + frame.height * 0.3 && v.dy > 0 { v.dy = 0 }   // don't fly off the top
+        if o.y <= vis.minY {
+            o.y = vis.minY
+            setFrameOrigin(o)
+            let fallen = fallStartY - vis.minY
+            let done = fallCompletion
+            fallVelocity = nil
+            fallCompletion = nil
+            done?(max(0, fallen))
+            return
+        }
+        setFrameOrigin(o)
+        fallVelocity = v
+    }
+
     // MARK: Posture preview guide
 
     /// Shows a dashed line where a window's top edge meets her when sitting.

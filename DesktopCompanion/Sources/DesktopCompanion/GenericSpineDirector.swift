@@ -149,6 +149,11 @@ final class GenericSpineDirector: CompanionRig {
         if let i = idleName { character.set(i, track: 0, loop: true, mix: 0.25) }
     }
 
+    func worldMotion(dx: CGFloat, dy: CGFloat, vx: CGFloat, vy: CGFloat, air: CGFloat) {
+        character.applyWorldMotion(dx: Float(dx), dy: Float(dy), vx: Float(vx), vy: Float(vy), air: Float(air))
+    }
+    func startDragged() { setMood(.surprised) }
+
     func sit() {}
     func standUp() {}
     func startFalling() { isWalking = false }

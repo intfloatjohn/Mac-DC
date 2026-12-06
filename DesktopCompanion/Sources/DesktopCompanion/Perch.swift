@@ -183,7 +183,7 @@ final class Perch {
         follow?.invalidate()
         phase = .falling
         window.director.startFalling()
-        window.glide(to: window.floorOrigin, duration: 0.55, timing: .easeIn) { [weak self] in
+        window.fall { [weak self] _ in
             guard let self, self.generation == gen else { return }
             self.window.director.landed()
             self.phase = .idle

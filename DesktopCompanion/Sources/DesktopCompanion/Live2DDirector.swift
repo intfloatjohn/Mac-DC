@@ -30,6 +30,7 @@ final class Live2DDirector: CompanionRig {
     private var nextFidget: Float = 30
     private var sleepW: Float = 0, restW: Float = 0, fallW: Float = 0, walkW: Float = 0
     private var falling = false
+    private var swayX: Float = 0, swayY: Float = 0
     private var fade: Float = 1
 
     init(renderer: Live2DRenderer) {
@@ -98,6 +99,9 @@ final class Live2DDirector: CompanionRig {
         l2d_add_offset(m, "ParamAngleY", -sleepW * 15 + fallW * 20)
         l2d_add_offset(m, "ParamBodyAngleZ", walkW * waddle * 6 + sleepW * 4)
         l2d_add_offset(m, "ParamBodyAngleY", walkW * abs(waddle) * 4)
+        l2d_add_offset(m, "ParamBodyAngleX", swayX * 10)            // leaning into / away from the motion
+        l2d_add_offset(m, "ParamAngleX", swayX * 12)
+        l2d_add_offset(m, "ParamAngleY", swayY * 8)
 
         // Look at the mouse pointer (awake only).
         if life != .sleeping, let host {
@@ -194,6 +198,17 @@ final class Live2DDirector: CompanionRig {
     }
 
     // MARK: Movement & perching
+
+    func worldMotion(dx: CGFloat, dy: CGFloat, vx: CGFloat, vy: CGFloat, air: CGFloat) {
+        // Speeds in model units/s; Live2D models are ~1–2 units tall, so ~3 units/s is a brisk drag.
+        let k = Float(air) * 2
+        l2d_set_physics_wind(m, max(-3, min(3, -Float(vx) * 1.0 * k)), max(-3, min(3, -Float(vy) * 1.0 * k)))
+        swayX += (max(-1, min(1, -Float(vx) * 0.45)) - swayX) * 0.2
+        swayY += (max(-1, min(1, -Float(vy) * 0.45)) - swayY) * 0.2
+    }
+
+    func startDragged() { falling = true; stopTalking() }
+    func stopDragged() { falling = false }
 
     func startWalk(toLeft: Bool) { if life == .awake { isWalking = true } }
     func endWalk(toLeft: Bool) { isWalking = false; idleClock = 0 }
