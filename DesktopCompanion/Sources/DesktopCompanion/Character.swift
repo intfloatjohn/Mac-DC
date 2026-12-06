@@ -125,6 +125,8 @@ final class FramingCamera {
     private(set) var camera = (centerX: Float(0), bottomY: Float(0), scale: Float(0.1))
     private var frameRect = CGRect.zero
     private var targetRect = CGRect.zero
+    /// The rectangle being framed (model space).
+    var target: CGRect { targetRect }
     let topFraction: CGFloat = 0.2
     let bottomMargin: CGFloat = 0.02
 
@@ -278,6 +280,7 @@ enum CharacterCatalog {
             guard let atlas = SpineCharacter.atlas(for: file) else { throw LoadError(description: "No .atlas file next to \(file.lastPathComponent).") }
             let character = try SpineCharacter(skeleton: file, atlas: atlas)
             guard let r = SpineRenderer(device: device, character: character) else { throw LoadError(description: "Could not start the Metal renderer.") }
+            r.robustFraming = true
             return CharacterKit(renderer: r, rig: GenericSpineDirector(character: character), name: file.deletingLastPathComponent().lastPathComponent)
         }
         guard lilithInstalled else { throw LoadError(description: "Lilith's files are not installed (Assets/Spine/Lilith.*).") }

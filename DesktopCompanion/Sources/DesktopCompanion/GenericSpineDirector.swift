@@ -30,34 +30,88 @@ final class GenericSpineDirector: CompanionRig {
     private var idleClock: Float = 0
     private var nextFidget: Float = 30
 
+    private var walkLeft: String?
+    private var walkRight: String?
+
+    /// Lower-case words of an animation name ("movement/idle-front" → movement, idle, front).
+    private static func words(_ name: String) -> [String] {
+        name.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+    }
+
     init(character: SpineCharacter) {
         self.character = character
         let all = character.animationNames
         names = all
-        let find = { (words: [String]) -> [String] in all.filter { n in words.contains { n.lowercased().contains($0) } } }
-        idle = find(["idle"]).first ?? find(["stand", "breath"]).first ?? all.first
-        walk = find(["walk"]).first ?? find(["run", "move"]).first
-        talk = find(["talk", "speak", "say", "mouth"]).first
-        sleep = find(["sleep"]).first
-        rest = find(["sit", "rest"]).first
-        blink = find(["blink"]).first
-        let words: [Mood: [String]] = [
-            .happy: ["happy", "smile", "joy", "laugh", "clap", "greet", "wave", "cheer"], .sad: ["sad", "cry"],
-            .angry: ["angry", "mad", "rage"], .surprised: ["surprise", "shock", "jump"], .shy: ["shy", "blush"],
-            .sleepy: ["yawn", "tired", "drowsy"], .thinking: ["think", "ponder"],
+        let negative: Set<String> = ["death", "dead", "die", "dies", "hit", "hurt", "damage", "ko", "defeat"]
+        let usable = all.filter { Set(Self.words($0)).isDisjoint(with: negative) }
+        func having(_ wanted: Set<String>, in list: [String]? = nil) -> [String] {
+            (list ?? usable).filter { !Set(Self.words($0)).isDisjoint(with: wanted) }
+        }
+        /// Prefer front-facing, non-directional, shorter names.
+        func best(_ list: [String]) -> String? {
+            list.min { a, b in
+                func score(_ n: String) -> Int {
+                    let w = Set(Self.words(n))
+                    return (w.contains("back") ? 30 : 0) + (w.isDisjoint(with: ["left", "right", "side"]) ? 0 : 20)
+                        + (w.isDisjoint(with: ["up", "down"]) ? 0 : 10) - (w.contains("front") ? 5 : 0) + n.count
+                }
+                return score(a) < score(b)
+            }
+        }
+        let walkWords: Set<String> = ["walk", "walking", "trot", "trotting", "run", "running", "jog"]
+        idle = best(having(["idle", "idling"])) ?? best(having(["stand", "standing", "breath", "breathe", "breathing", "wait", "waiting"]))
+            ?? best(having(["fly", "flying", "float", "floating", "hover", "hovering", "swim", "swimming"]))   // creatures that never stand still
+            ?? (usable.count == 1 && !Set(Self.words(usable[0])).isDisjoint(with: walkWords) == false ? usable.first : nil)
+        walk = best(having(["walk", "walking", "trot", "trotting"])) ?? best(having(["run", "running", "jog"]))
+        walkLeft = having(walkWords).first { Self.words($0).contains("left") }
+        walkRight = having(walkWords).first { Self.words($0).contains("right") }
+        talk = best(having(["talk", "talking", "speak", "speaking", "say", "mouth"]))
+        sleep = best(having(["sleep", "sleeping", "asleep"]))
+        rest = best(having(["sit", "sitting", "rest", "resting"]))
+        blink = best(usable.filter { $0.lowercased().contains("blink") && !$0.lowercased().contains("long") }) ?? best(having(["blink", "blinking"]))
+        let moodWords: [Mood: Set<String>] = [
+            .happy: ["happy", "smile", "joy", "laugh", "clap", "greet", "wave", "cheer", "hooray", "love", "excited", "hello", "dance"],
+            .sad: ["sad", "cry", "crying", "sulk", "sob"], .angry: ["angry", "mad", "rage", "annoyed"],
+            .surprised: ["surprise", "surprised", "shock", "shocked", "jump", "scared"], .shy: ["shy", "blush", "flushed", "fawning", "embarrassed"],
+            .sleepy: ["yawn", "tired", "drowsy"], .thinking: ["think", "thinking", "ponder", "confused", "idea"],
         ]
         var moods: [Mood: [String]] = [:]
-        for (m, w) in words { let found = find(w); if !found.isEmpty { moods[m] = found } }
-        let reserved = Set([idle, walk, talk, sleep, rest, blink].compactMap { $0 } + moods.values.flatMap { $0 })
-        fidgets = all.filter { n in !reserved.contains(n) && !["death", "dead", "die", "hit", "hurt", "portal", "shoot"].contains { n.lowercased().contains($0) } }
-
+        for (m, w) in moodWords { let found = having(w); if !found.isEmpty { moods[m] = found } }
+        let reserved = Set([idle, walk, walkLeft, walkRight, talk, sleep, rest, blink].compactMap { $0 } + moods.values.flatMap { $0 })
+        // Idle fidgets: anything else, except other locomotion and back views.
+        fidgets = usable.filter { n in
+            let w = Set(Self.words(n))
+            return !reserved.contains(n) && w.isDisjoint(with: walkWords) && !w.contains("back") && !w.contains("idle")
+        }
         moodAnimations = moods
-        // Skins: the default skin plus the first named skin, if any.
         let skins = character.skinNames
-        character.applySkins(skins.count > 1 ? ["default", skins.first { $0 != "default" }!].filter { skins.contains($0) } : skins)
+        character.applySkins(Self.pickSkins(skins))
+        if ProcessInfo.processInfo.environment["COMPANION_RIG_LOG"] != nil {
+            print("rig: idle=\(idle ?? "(setup pose)") walk=\(walk ?? "-") walkL/R=\(walkLeft ?? "-")/\(walkRight ?? "-") talk=\(talk ?? "-") sleep=\(sleep ?? "-") rest=\(rest ?? "-") blink=\(blink ?? "-")")
+            print("rig: moods=\(moods.map { "\($0.key.rawValue):\($0.value.joined(separator: "/"))" }.sorted().joined(separator: " ")) fidgets=\(fidgets.joined(separator: ","))")
+            print("rig: skins=\(skins.joined(separator: ",")) animations=\(all.joined(separator: ","))")
+        }
         if let idle { character.set(idle, track: 0, loop: true, mix: 0) }
         if let blink { character.set(blink, track: 2, loop: true, mix: 0) }
         rollFidget()
+    }
+
+    /// Skins to combine: a "full" preset if the rig has one (e.g. "full-skins/girl"); otherwise for customization rigs
+    /// ("eyes/…", "hair/…", "clothes/…") a base skin plus the first skin of each category (accessories left off);
+    /// otherwise the default skin plus the first named one.
+    static func pickSkins(_ skins: [String]) -> [String] {
+        let named = skins.filter { $0 != "default" }
+        guard !named.isEmpty else { return skins }
+        if let full = named.first(where: { $0.lowercased().contains("full") }) { return ["default", full] }
+        let grouped = Dictionary(grouping: named.filter { $0.contains("/") }) { String($0.split(separator: "/")[0]) }
+        if grouped.count >= 2 {
+            var pick = ["default"] + named.filter { !$0.contains("/") && $0.lowercased().contains("base") }
+            for (group, list) in grouped.sorted(by: { $0.key < $1.key }) where !group.lowercased().contains("accessor") {
+                if let first = list.sorted().first { pick.append(first) }
+            }
+            return pick
+        }
+        return ["default", named[0]]
     }
 
     var animationNames: [String] { names }
@@ -71,7 +125,7 @@ final class GenericSpineDirector: CompanionRig {
 
     func attach(renderer: CharacterRenderer, host: CharacterHost) {
         self.renderer = renderer
-        if awakeRect == .zero { awakeRect = renderer.bounds }
+        if awakeRect == .zero { awakeRect = renderer.framing.target.width > 0 ? renderer.framing.target : renderer.bounds }
     }
 
     private var idleName: String? {
@@ -102,6 +156,7 @@ final class GenericSpineDirector: CompanionRig {
     private func playOnce(_ name: String) {
         character.set(name, track: 0, loop: false, mix: 0.25)
         if let i = idleName { character.queue(i, track: 0, loop: true) }
+        else { _ = spAnimationState_addEmptyAnimation(character.state, 0, 0.3, 0) }   // back to the setup pose
     }
 
     private func rollFidget() {
@@ -139,7 +194,12 @@ final class GenericSpineDirector: CompanionRig {
     func startWalk(toLeft: Bool) {
         guard life == .awake else { return }
         isWalking = true
+        if let directional = toLeft ? walkLeft : walkRight {          // e.g. "movement/trot-left"
+            character.set(directional, track: 0, loop: true, mix: 0.2)
+            return
+        }
         if let walk { character.set(walk, track: 0, loop: true, mix: 0.2) }
+        // Spine characters usually face right; mirror them to walk left.
         character.skeleton.pointee.scaleX = toLeft ? -abs(character.skeleton.pointee.scaleX) : abs(character.skeleton.pointee.scaleX)
     }
 
@@ -164,6 +224,7 @@ final class GenericSpineDirector: CompanionRig {
         isWalking = false
         stopTalking()
         if let i = idleName { character.set(i, track: 0, loop: true, mix: instant ? 0 : 0.4) }
+        else { character.clear(track: 0, mix: instant ? 0 : 0.4) }
         rollFidget()
     }
 }

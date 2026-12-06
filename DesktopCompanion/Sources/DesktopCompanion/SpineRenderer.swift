@@ -52,6 +52,8 @@ final class SpineRenderer: CharacterRenderer {
     let framing = FramingCamera()
     /// Lilith's atlas pages are twice the size she is drawn at, so they are halved; other models keep full resolution.
     var halfResolutionTextures = false
+    /// Frame imported models on their body, ignoring far-out stray pieces (rain drops, effects).
+    var robustFraming = false
 
     init?(device: MTLDevice, character: SpineCharacter, pixelFormat: MTLPixelFormat = .bgra8Unorm) {
         guard let queue = device.makeCommandQueue(),
@@ -303,7 +305,18 @@ final class SpineRenderer: CharacterRenderer {
     func frameCamera(viewSize: CGSize) {
         buildGeometry()
         guard bounds.width > 0 else { return }
-        framing.frame(bounds, viewSize: viewSize)
+        framing.frame(robustFraming ? trimmedBounds() : bounds, viewSize: viewSize)
+    }
+
+    /// Bounds without the outermost 2 % of vertices on the sides and top (0.2 % at the bottom, so feet stay in), padded.
+    private func trimmedBounds() -> CGRect {
+        guard vertices.count > 50 else { return bounds }
+        let xs = vertices.map(\.x).sorted(), ys = vertices.map(\.y).sorted()
+        let n = xs.count, side = n / 50, foot = n / 500
+        let minX = xs[side], maxX = xs[n - 1 - side], minY = ys[foot], maxY = ys[n - 1 - side]
+        let r = CGRect(x: CGFloat(minX), y: CGFloat(minY), width: CGFloat(maxX - minX), height: CGFloat(maxY - minY))
+        let padded = r.insetBy(dx: -r.width * 0.06, dy: 0)
+        return CGRect(x: padded.minX, y: r.minY, width: padded.width, height: r.height * 1.06)
     }
 
     func encode(into commandBuffer: MTLCommandBuffer, pass: MTLRenderPassDescriptor, viewSize: CGSize) {
