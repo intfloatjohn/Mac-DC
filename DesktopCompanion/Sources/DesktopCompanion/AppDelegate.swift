@@ -137,6 +137,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
                     DispatchQueue.main.asyncAfter(deadline: .now() + t) { self.window.debugChatSubmit(p[2]) }
                     continue
                 }
+                if p.count == 2, p[1] == "ask", let t = Double(p[0]) {             // a question with four choices
+                    DispatchQueue.main.asyncAfter(deadline: .now() + t) {
+                        Task { @MainActor in _ = await self.ask("I'm all ears — what do you want to do?", choices: ["Just chatting", "Play some music", "Set a reminder", "Nothing, just poking you"], placeholder: nil, mood: .happy, timeout: 20) }
+                    }
+                    continue
+                }
+                if p.count == 2, p[1] == "top", let t = Double(p[0]) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + t) { self.window.move(to: .top_left, animated: false) }
+                    continue
+                }
                 if p.count == 2, p[1] == "openchat", let t = Double(p[0]) {
                     DispatchQueue.main.asyncAfter(deadline: .now() + t) { self.openBubbleChat("Let's chat~ what's on your mind?") }
                     continue

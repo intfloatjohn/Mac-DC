@@ -5,6 +5,7 @@ import AppKit
 final class BubbleView: NSView, NSTextFieldDelegate {
     private let label = NSTextField(wrappingLabelWithString: "")
     private let field = NSTextField()
+    var inputField: NSTextField { field }
     private let sendButton = NSButton(title: "Send", target: nil, action: nil)
     private let closeButton = NSButton(title: "✕", target: nil, action: nil)
     private var choiceButtons: [NSButton] = []
@@ -12,6 +13,14 @@ final class BubbleView: NSView, NSTextFieldDelegate {
     private let tail: CGFloat = 10
     private let pad: CGFloat = 12
     static let maxTextWidth: CGFloat = 280
+
+    /// Where the tail points: down at her head (bubble above her), or sideways (bubble beside her).
+    enum TailEdge { case bottom, left, right }
+    var tailEdge = TailEdge.bottom { didSet { if tailEdge != oldValue { needsDisplay = true } } }
+    /// Tail position along the edge (points from the left for .bottom, from the bottom for .left/.right); nil = centred.
+    var tailPosition: CGFloat? { didSet { needsDisplay = true } }
+    /// Called after every layout with the bubble's new size (its window positions it next to the character).
+    var onLayout: ((NSSize) -> Void)?
 
     private(set) var isAsking = false
     /// Daily-chat mode: the input box stays in the bubble and her replies appear above it.
@@ -245,16 +254,28 @@ final class BubbleView: NSView, NSTextFieldDelegate {
         label.frame = NSRect(x: pad, y: y, width: w - pad * 2, height: labelH)
         let h = y + labelH + pad
         closeButton.frame = NSRect(x: w - 22, y: h - 20, width: 18, height: 16)
-        frame = NSRect(x: (parent.bounds.width - w) / 2, y: parent.bounds.height - h - topInset, width: w, height: h)
+        frame = NSRect(x: 0, y: 0, width: w, height: h)
+        onLayout?(frame.size)
     }
 
     override func draw(_ dirtyRect: NSRect) {
         let body = NSRect(x: 0, y: tail, width: bounds.width, height: bounds.height - tail)
         let path = NSBezierPath(roundedRect: body.insetBy(dx: 1, dy: 1), xRadius: 14, yRadius: 14)
-        let cx = bounds.midX
-        path.move(to: NSPoint(x: cx - 8, y: tail + 1))
-        path.line(to: NSPoint(x: cx, y: 1))
-        path.line(to: NSPoint(x: cx + 8, y: tail + 1))
+        switch tailEdge {
+        case .bottom:
+            let cx = min(max(tailPosition ?? bounds.midX, 22), bounds.width - 22)
+            path.move(to: NSPoint(x: cx - 8, y: tail + 1))
+            path.line(to: NSPoint(x: cx, y: 1))
+            path.line(to: NSPoint(x: cx + 8, y: tail + 1))
+        case .left, .right:
+            // Sideways tail drawn just inside the body edge, pointing at her.
+            let y = min(max(tailPosition ?? body.midY, body.minY + 20), body.maxY - 20)
+            let x0: CGFloat = tailEdge == .left ? 1 : bounds.width - 1
+            let dir: CGFloat = tailEdge == .left ? 1 : -1
+            path.move(to: NSPoint(x: x0 + dir * 1, y: y + 8))
+            path.line(to: NSPoint(x: x0 - dir * 0, y: y))
+            path.line(to: NSPoint(x: x0 + dir * 1, y: y - 8))
+        }
         NSColor(calibratedWhite: 1, alpha: 0.96).setFill()
         path.fill()
         NSColor(calibratedWhite: 0.25, alpha: 1).setStroke()

@@ -6,7 +6,8 @@ enum Anchor: String, CaseIterable {
 
 final class CompanionWindow: NSWindow {
     private(set) var characterView: CharacterView
-    private let bubble = BubbleView(frame: .zero)
+    let bubbleWindow = BubbleWindow()
+    private var bubble: BubbleView { bubbleWindow.bubble }
     private let seatGuide = SeatGuideView(frame: .zero)
     private var guideTimer: Timer?
     private var monitors: [Any] = []
@@ -34,6 +35,7 @@ final class CompanionWindow: NSWindow {
     private var padSide: CGFloat { max(0, (frame.width - contentSize.width) / 2) }
     private var padTop: CGFloat { max(0, frame.height - contentSize.height) }
     private var settingsObserver: NSObjectProtocol?
+    private var moveObserver: NSObjectProtocol?
 
     /// Only becomes key while the bubble shows an input box, so normal use never steals focus.
     private var inputActive = false
@@ -62,8 +64,12 @@ final class CompanionWindow: NSWindow {
         seatGuide.autoresizingMask = [.width, .height]
         seatGuide.isHidden = true
         container.addSubview(seatGuide)
-        container.addSubview(bubble)
         contentView = container
+        addChildWindow(bubbleWindow, ordered: .above)
+        bubble.onLayout = { [weak self] size in self?.placeBubble(size: size) }
+        moveObserver = NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification, object: self, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if let self, self.isBubbleVisible || self.isAsking || self.isChatting { self.placeBubble() } }
+        }
 
         wire(view)
         installClickThrough()
@@ -286,6 +292,39 @@ final class CompanionWindow: NSWindow {
         (NSScreen.screens.first { $0.frame.intersects(rect) } ?? screen ?? NSScreen.main)?.visibleFrame ?? .zero
     }
 
+    // MARK: Bubble placement
+
+    /// Puts the bubble above her head (tail pointing down at it); if that would leave the screen, beside her head on
+    /// the side with more room (tail pointing at her); always fully on screen.
+    func placeBubble(size: NSSize? = nil) {
+        let size = size ?? bubble.frame.size
+        guard size.width > 0, let vis = (screen ?? NSScreen.main)?.visibleFrame else { return }
+        let r = characterView.renderer
+        let target = r.framing.target.width > 0 ? r.framing.target : r.bounds
+        let s = CGFloat(r.camera.scale)
+        let head = characterView.screenPoint(model: CGPoint(x: CGFloat(r.camera.centerX), y: target.maxY))
+        let halfBody = min(target.width * 0.3 * s, 140)           // half her body width on screen (hair aside)
+        var origin = NSPoint(x: head.x - size.width / 2, y: head.y + 2)
+        var edge = BubbleView.TailEdge.bottom
+        if origin.y + size.height > vis.maxY {
+            let rightX = head.x + halfBody + 6, leftX = head.x - halfBody - 6 - size.width
+            let roomRight = vis.maxX - rightX - size.width, roomLeft = leftX - vis.minX
+            let y = min(max(head.y - size.height * 0.75, vis.minY), vis.maxY - size.height)
+            if roomRight >= 0 || roomLeft >= 0 {
+                let useRight = roomRight >= 0 && (roomLeft < 0 || head.x < vis.midX)
+                origin = NSPoint(x: useRight ? rightX : leftX, y: y)
+                edge = useRight ? .left : .right
+            } else {
+                origin.y = vis.maxY - size.height          // no room anywhere: stay on screen
+            }
+        }
+        origin.x = min(max(origin.x, vis.minX + 4), vis.maxX - size.width - 4)
+        bubble.tailEdge = edge
+        bubble.tailPosition = edge == .bottom ? head.x - origin.x : min(max(head.y - 30 - origin.y, 20), size.height - 20)
+        bubbleWindow.setFrame(NSRect(origin: origin, size: size), display: true)
+        bubble.setFrameOrigin(.zero)
+    }
+
     var isBubbleVisible: Bool { !bubble.isHidden && bubble.alphaValue > 0.1 }
 
     // MARK: Speech
@@ -293,25 +332,26 @@ final class CompanionWindow: NSWindow {
     func say(_ text: String, mood: Mood) {
         director.setMood(mood)
         director.speak(characters: text.count)
-        bubble.show(text, in: contentView!, topInset: padTop + 8)
+        bubble.show(text, in: bubbleWindow.contentView!)
     }
 
     /// Shows a question with an input box; the window takes keyboard focus until answered.
     func ask(_ question: String, choices: [String], placeholder: String?, mood: Mood, completion: @escaping (String?) -> Void) {
         director.setMood(mood)
         director.speak(characters: question.count)
-        inputActive = true
-        ignoresMouseEvents = false
+        bubbleWindow.setInteractive(true)
         NSApp.activate(ignoringOtherApps: true)
-        makeKeyAndOrderFront(nil)
-        bubble.ask(question, choices: choices, placeholder: placeholder, in: contentView!, topInset: padTop + 8, completion: completion)
+        bubble.ask(question, choices: choices, placeholder: placeholder, in: bubbleWindow.contentView!, completion: completion)
+        bubbleWindow.makeKeyAndOrderFront(nil)
+        bubbleWindow.makeFirstResponder(bubble.inputField)
     }
 
     func endAsk() {
         bubble.endAsk()
         inputActive = false
         // Hand keyboard focus back to the app the user was in (unless they're typing in our chat/settings).
-        if NSApp.keyWindow === self { NSApp.deactivate() }
+        bubbleWindow.setInteractive(false)
+        if NSApp.keyWindow === bubbleWindow || NSApp.keyWindow === self { NSApp.deactivate() }
         orderFrontRegardless()
     }
 
@@ -322,17 +362,17 @@ final class CompanionWindow: NSWindow {
     func openChat(_ prompt: String, mood: Mood = .happy, onSend: @escaping (String) -> Void) {
         director.setMood(mood)
         director.speak(characters: prompt.count)
-        inputActive = true
-        ignoresMouseEvents = false
+        bubbleWindow.setInteractive(true)
         bubble.onChatSend = onSend
         bubble.onChatClosed = { [weak self] in
             guard let self, !self.bubble.isAsking else { return }
-            self.inputActive = false
-            if NSApp.keyWindow === self { NSApp.deactivate() }
+            self.bubbleWindow.setInteractive(false)
+            if NSApp.keyWindow === self.bubbleWindow { NSApp.deactivate() }
         }
         NSApp.activate(ignoringOtherApps: true)
-        makeKeyAndOrderFront(nil)
-        bubble.openChat(prompt, in: contentView!, topInset: padTop + 8)
+        bubble.openChat(prompt, in: bubbleWindow.contentView!)
+        bubbleWindow.makeKeyAndOrderFront(nil)
+        bubbleWindow.makeFirstResponder(bubble.inputField)
     }
 
     func endChat() { bubble.endChat() }
@@ -350,7 +390,7 @@ final class CompanionWindow: NSWindow {
 
     private func updateClickThrough() {
         let p = convertPoint(fromScreen: NSEvent.mouseLocation)
-        let onBubble = !bubble.isHidden && bubble.alphaValue > 0.1 && bubble.frame.contains(p)
+        let onBubble = false   // the bubble has its own window and takes its own clicks
         let hit = onBubble || characterView.isOnCharacter(p)
         if ignoresMouseEvents == hit { ignoresMouseEvents = !hit }
     }
