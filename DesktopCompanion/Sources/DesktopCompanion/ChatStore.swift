@@ -77,9 +77,44 @@ final class ChatStore {
         return "\(safe)-\(String(h, radix: 16).prefix(8)).json"
     }
 
-    /// A context saved mid-turn (app quit while a tool call was running) would be rejected by the model:
-    /// cut it back to the last complete exchange, and never start with anything but a user message.
-    static func sanitized(_ messages: [[String: Any]]) -> [[String: Any]] {
+    /// One message in the portable OpenAI chat format, or nil if it carries nothing. Providers differ in what they
+    /// return and what they accept: e.g. some end a turn with a bare {"role": "assistant"} (no text, no tool call),
+    /// which others (DeepSeek) reject with HTTP 400, and provider-specific fields (reasoning_content, refusal,
+    /// annotations…) may not be accepted by another model. Keeping the history portable lets you switch models.
+    static func portable(_ m: [String: Any]) -> [String: Any]? {
+        guard let role = m["role"] as? String else { return nil }
+        let content = (m["content"] as? String) ?? ""
+        switch role {
+        case "assistant":
+            var out: [String: Any] = ["role": "assistant"]
+            var calls: [[String: Any]] = []
+            for c in (m["tool_calls"] as? [[String: Any]]) ?? [] {
+                guard let id = c["id"] as? String, let f = c["function"] as? [String: Any], let name = f["name"] as? String else { continue }
+                var args = "{}"
+                if let s = f["arguments"] as? String { args = s }
+                else if let o = f["arguments"], JSONSerialization.isValidJSONObject(o),
+                        let d = try? JSONSerialization.data(withJSONObject: o), let s = String(data: d, encoding: .utf8) { args = s }
+                calls.append(["id": id, "type": "function", "function": ["name": name, "arguments": args]])
+            }
+            if !calls.isEmpty { out["tool_calls"] = calls }
+            if !content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { out["content"] = content }
+            else if calls.isEmpty { return nil }                 // nothing said, nothing done
+            else { out["content"] = NSNull() }
+            return out
+        case "tool":
+            guard let id = m["tool_call_id"] as? String else { return nil }
+            return ["role": "tool", "tool_call_id": id, "content": content.isEmpty ? "ok" : content]
+        case "user", "system":
+            return content.isEmpty ? nil : ["role": role, "content": content]
+        default:
+            return nil
+        }
+    }
+
+    /// Portable messages only, and a context saved mid-turn (app quit while a tool call was running) would be
+    /// rejected by the model: cut it back to the last complete exchange, and never start with anything but a user message.
+    static func sanitized(_ raw: [[String: Any]]) -> [[String: Any]] {
+        let messages = raw.compactMap(portable)
         var out: [[String: Any]] = []
         var i = 0
         while i < messages.count {

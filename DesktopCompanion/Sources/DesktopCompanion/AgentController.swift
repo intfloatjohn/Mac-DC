@@ -273,13 +273,16 @@ final class AgentController {
                 rounds += 1
                 var reply = try await complete()
                 reply.removeValue(forKey: "reasoning_content")   // reasoning models reject it in later requests
-                history.append(reply)
+                // Stored in portable form (an empty reply is not stored: some providers reject it later).
+                if let clean = ChatStore.portable(reply) { history.append(clean) }
                 let calls = reply["tool_calls"] as? [[String: Any]] ?? []
                 if calls.isEmpty {
                     let text = (reply["content"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                     let isNoop = text.trimmingCharacters(in: CharacterSet(charactersIn: ".!\"'` ")).uppercased() == "NOOP"
-                    if isNoop && dropIfNoop && history.count == startIndex + 2 && pending.isEmpty {
-                        history.removeLast(2)          // an uneventful check-in leaves no trace in the context
+                    // An uneventful check-in (NOOP or nothing at all, no tools used) leaves no trace in the context.
+                    let usedTools = history[min(startIndex, history.count)...].contains { ($0["role"] as? String) == "tool" }
+                    if (isNoop || text.isEmpty) && dropIfNoop && !usedTools && pending.isEmpty {
+                        history.removeLast(history.count - min(startIndex, history.count))
                         return true
                     }
                     if !text.isEmpty && !isNoop { actions.say(text, mood: .speaking) }
@@ -412,7 +415,7 @@ final class AgentController {
     }
 
     private func complete() async throws -> [String: Any] {
-        try await complete(messages: [systemMessage()] + history, tools: tools)
+        try await complete(messages: [systemMessage()] + ChatStore.sanitized(history), tools: tools)
     }
 
     private func complete(messages: [[String: Any]], tools: [[String: Any]]?) async throws -> [String: Any] {
