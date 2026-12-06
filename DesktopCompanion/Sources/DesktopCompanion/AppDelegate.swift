@@ -46,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
     /// First run without any character (e.g. a fresh clone: Lilith's art is not in the public repository).
     private func welcome() {
         NSApp.activate(ignoringOtherApps: true)
+        if ProcessInfo.processInfo.environment["COMPANION_LIVE2D_AUTOACCEPT"] != nil { Live2DInstaller.run(); return }   // test hook
         let a = NSAlert()
         a.messageText = "Welcome to Desktop Companion"
         a.informativeText = "No character is installed yet. You can download Live2D, which comes with free sample characters, or import your own model: a Spine 4.2 skeleton (.skel or .json with its .atlas) or a Live2D model (.model3.json)."

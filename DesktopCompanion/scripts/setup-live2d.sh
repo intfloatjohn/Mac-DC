@@ -1,7 +1,9 @@
 #!/bin/bash
 # Downloads Live2D's Cubism SDK for Native (Core + Framework + free sample models) from live2d.com and installs it
 # where Package.swift looks for it. The SDK is proprietary and is NOT redistributed with this project.
-# Usage: scripts/setup-live2d.sh [--yes]      (--yes = accept the licenses without the prompt)
+# Usage: scripts/setup-live2d.sh [--yes] [--no-build]
+#   --yes       accept the licenses without the prompt
+#   --no-build  only install; don't rebuild the app
 set -euo pipefail
 
 VERSION="5-r.4.1"
@@ -21,7 +23,11 @@ By continuing you accept:
     https://www.live2d.com/eula/live2d-free-material-license-agreement_en.html
 They are free for individuals and small businesses; read them before distributing anything.
 TXT
-if [[ "${1:-}" != "--yes" ]]; then
+YES=0; BUILD=1
+for arg in "$@"; do
+  case "$arg" in --yes) YES=1 ;; --no-build) BUILD=0 ;; esac
+done
+if [[ $YES -eq 0 ]]; then
   read -r -p "Type 'yes' to accept and download: " answer
   [[ "$answer" == "yes" ]] || { echo "Cancelled."; exit 1; }
 fi
@@ -49,4 +55,15 @@ for model in "$src"/Samples/Resources/*/; do
 done
 
 echo "Installed SDK to $dest and sample models to Assets/Live2D."
-echo "Now rebuild:  swift build -c release && .build/release/DesktopCompanion"
+
+# SwiftPM caches the evaluated Package.swift by its text, so it would not notice the new SDK folder.
+# Clearing that cache (it is only a cache) makes the next build include Live2D, and later builds keep it.
+rm -rf "$HOME/Library/Caches/org.swift.swiftpm/manifests" .build/manifest.pif
+
+if [[ $BUILD -eq 1 ]]; then
+  echo "Building with Live2D support…"
+  swift build -c release
+  echo "Done. Start it with: .build/release/DesktopCompanion"
+else
+  echo "Now rebuild:  swift build -c release"
+fi

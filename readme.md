@@ -18,7 +18,7 @@ swift build -c release
 ```
 
 On first launch, with no character installed, the app offers to:
-- **Download Live2D…**: fetches Live2D's Cubism SDK for Native from live2d.com after you accept Live2D's licenses, installs the free sample characters, then rebuilds and restarts itself with Live2D enabled (1–3 minutes). The same thing from the terminal: `scripts/setup-live2d.sh`, then `swift build -c release`.
+- **Download Live2D…**: fetches Live2D's Cubism SDK for Native from live2d.com after you accept Live2D's licenses, installs the free sample characters, then rebuilds and restarts itself with Live2D enabled (1–3 minutes). The same thing from the terminal: `scripts/setup-live2d.sh` (it downloads, installs and rebuilds).
 - **Import Model…**: pick a Spine 4.2 skeleton or a Live2D `.model3.json`.
 
 The app lives in the menu bar (✦): chat, settings, import, sleep/rest, quit.
@@ -51,9 +51,9 @@ Imported models are copied into `Assets/Spine/<Name>/` or `Assets/Live2D/<Name>/
 
 Live2D's Cubism Core is proprietary, so it is downloaded by you rather than shipped here. Either:
 - in the app: **Download Live2D…** (menu bar, Settings → Appearance, or the first-run dialog), or
-- in the terminal: `scripts/setup-live2d.sh` (asks you to accept the licenses; `--yes` skips the prompt), then `swift build -c release`.
+- in the terminal: `scripts/setup-live2d.sh` (asks you to accept the licenses; `--yes` skips the prompt, `--no-build` skips the rebuild).
 
-Both download `CubismSdkForNative-5-r.4.1.zip` from live2d.com, verify its SHA-256, install the Core and Framework into `ThirdParty/` and the sample models into `Assets/Live2D/`. `Package.swift` detects the SDK and compiles Live2D support in automatically; without it the app builds Spine-only.
+Both download `CubismSdkForNative-5-r.4.1.zip` from live2d.com, verify its SHA-256, install the Core and Framework into `ThirdParty/` and the sample models into `Assets/Live2D/`. `Package.swift` detects the SDK and compiles Live2D support in automatically; without it the app builds Spine-only. (SwiftPM caches the evaluated manifest, so both installers clear `~/Library/Caches/org.swift.swiftpm/manifests` once; if you install the SDK by hand, do the same before building.)
 
 ---
 

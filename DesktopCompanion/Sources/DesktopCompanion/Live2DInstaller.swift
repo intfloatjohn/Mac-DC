@@ -37,7 +37,8 @@ enum Live2DInstaller {
         a.addButton(withTitle: "Agree and Download")
         a.addButton(withTitle: "Read the Licenses")
         a.addButton(withTitle: "Cancel")
-        switch a.runModal() {
+        let autoAccept = ProcessInfo.processInfo.environment["COMPANION_LIVE2D_AUTOACCEPT"] != nil   // test hook
+        switch autoAccept ? .alertFirstButtonReturn : a.runModal() {
         case .alertFirstButtonReturn: break
         case .alertSecondButtonReturn:
             NSWorkspace.shared.open(licenseURL); NSWorkspace.shared.open(materialLicenseURL)
@@ -118,6 +119,11 @@ enum Live2DInstaller {
 
     /// Builds the same configuration as the running binary (debug/release).
     private static func rebuild(package: URL) async throws {
+        // SwiftPM caches the evaluated Package.swift by its text, so it would not notice the new SDK folder;
+        // clearing that cache makes this (and every later) build include Live2D.
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        try? FileManager.default.removeItem(at: home.appendingPathComponent("Library/Caches/org.swift.swiftpm/manifests"))
+        try? FileManager.default.removeItem(at: package.appendingPathComponent(".build/manifest.pif"))
         let config = runningConfiguration
         try await Task.detached {
             try runTool("/usr/bin/env", ["swift", "build", "-c", config], in: package, timeout: 900)
