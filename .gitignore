@@ -1,0 +1,25 @@
+# Build output
+DesktopCompanion/.build/
+.swiftpm/
+*.xcodeproj/
+xcuserdata/
+
+# Secrets: your API key lives here; copy config.example.json to config.json locally
+DesktopCompanion/config.json
+
+# macOS
+.DS_Store
+
+# Raw game extraction (large; third-party copyrighted content)
+Lilith_Extracted/
+
+# Live2D Cubism SDK: proprietary, downloaded by the user (scripts/setup-live2d.sh or the app), never committed
+DesktopCompanion/ThirdParty/CubismSdkForNative-*/
+
+# Characters and music are user-provided (game art, downloaded samples, imported models)
+DesktopCompanion/Assets/Spine/*
+!DesktopCompanion/Assets/Spine/README.md
+DesktopCompanion/Assets/Live2D/*
+!DesktopCompanion/Assets/Live2D/README.md
+DesktopCompanion/Assets/Music/*
+!DesktopCompanion/Assets/Music/README.md

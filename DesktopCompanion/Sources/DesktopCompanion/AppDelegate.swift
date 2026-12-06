@@ -1,0 +1,382 @@
+import AppKit
+import Metal
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
+    let audio = AudioController()
+    private var window: CompanionWindow!
+    private let device = MTLCreateSystemDefaultDevice()
+    private var characterObserver: NSObjectProtocol?
+    private var chat: ChatPanel!
+    private var agent: AgentController!
+    private var routines: Routines!
+    private var settingsWindow: SettingsWindow?
+    private var statusItem: NSStatusItem!
+    private var topItem: NSMenuItem!
+    private var perchItem: NSMenuItem!
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        guard let device else { fatalAlert("This Mac has no Metal device."); return }
+        Live2DInstaller.onModelsInstalled = { [weak self] in self?.startIfNeeded() }
+        startIfNeeded()
+    }
+
+    /// Loads the chosen character, or any installed one; with none installed, offers to download or import one.
+    private func startIfNeeded() {
+        guard window == nil, let device else { return }
+        var kit: CharacterKit?
+        var firstError: Error?
+        do { kit = try CharacterCatalog.make(Settings.shared.character, device: device) } catch { firstError = error }
+        if kit == nil {
+            for entry in CharacterCatalog.available() where entry.id != Settings.shared.character {
+                if let k = try? CharacterCatalog.make(entry.id, device: device) {
+                    if Settings.shared.character != CharacterCatalog.lilith || CharacterCatalog.lilithInstalled, let e = firstError {
+                        notice("Could not load the chosen character, using \(k.name) instead.\n\(e)")
+                    }
+                    Settings.shared.character = entry.id
+                    kit = k
+                    break
+                }
+            }
+        }
+        guard let kit else { welcome(); return }
+        start(with: kit)
+    }
+
+    /// First run without any character (e.g. a fresh clone: Lilith's art is not in the public repository).
+    private func welcome() {
+        NSApp.activate(ignoringOtherApps: true)
+        let a = NSAlert()
+        a.messageText = "Welcome to Desktop Companion"
+        a.informativeText = "No character is installed yet. You can download Live2D, which comes with free sample characters, or import your own model: a Spine 4.2 skeleton (.skel or .json with its .atlas) or a Live2D model (.model3.json)."
+        a.addButton(withTitle: "Download Live2D…")
+        a.addButton(withTitle: "Import Model…")
+        a.addButton(withTitle: "Quit")
+        switch a.runModal() {
+        case .alertFirstButtonReturn: Live2DInstaller.run()
+        case .alertSecondButtonReturn:
+            importModel { [weak self] ok in if ok { self?.startIfNeeded() } else { self?.welcome() } }
+        default: NSApp.terminate(nil)
+        }
+    }
+
+    /// Lets the user pick a model file, copies it into Assets and selects it.
+    func importModel(completion: ((Bool) -> Void)? = nil) {
+        NSApp.activate(ignoringOtherApps: true)
+        let panel = NSOpenPanel()
+        panel.message = "Choose a Spine skeleton (.skel / .json, with its .atlas next to it) or a Live2D model (.model3.json)"
+        panel.allowsOtherFileTypes = true
+        panel.begin { [weak self] r in
+            guard r == .OK, let url = panel.url else { completion?(false); return }
+            do {
+                let id = try CharacterCatalog.importModel(from: url)
+                Settings.shared.character = id      // switches live if a character is already running
+                self?.settingsWindow?.refresh()
+                completion?(true)
+            } catch {
+                self?.notice("Could not import that model.\n\(error)")
+                completion?(false)
+            }
+        }
+    }
+
+    private func start(with kit: CharacterKit) {
+        window = CompanionWindow(kit: kit)
+        window.orderFrontRegardless()
+
+        chat = ChatPanel()
+        agent = AgentController(actions: self)
+        routines = Routines(window: window, agent: agent)
+        routines.characterName = kit.name
+        characterObserver = NotificationCenter.default.addObserver(forName: .settingsChanged, object: nil, queue: .main) { [weak self] n in
+            let key = n.userInfo?["key"] as? String
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if key == "character" { self.switchCharacter() }
+                if key == "posture" || key == "*" {
+                    self.window.director.applyPosture(Settings.shared.posture(for: Settings.shared.character))
+                    self.window.updateSeatGuide()
+                }
+            }
+        }
+        window.onPoke = { [weak self] in
+            guard let self else { return }
+            if self.routines.life == .sleeping { self.routines.setManual(.awake) }
+            else if Settings.shared.clickReactions { self.window.director.poke() }
+        }
+        chat.onSend = { [weak self] text in
+            guard let self else { return }
+            if self.routines.life != .awake { self.routines.setManual(.awake) }
+            // If the companion is waiting for an answer, a chat message is the answer.
+            if self.askContinuation != nil { self.resolveAsk(text, fromChat: true) }
+            else { Task { @MainActor in await self.agent.send(text) } }
+        }
+
+        buildStatusItem()
+        routines.start()
+        let env = ProcessInfo.processInfo.environment   // test hooks
+        if let tab = env["COMPANION_SETTINGS"] { openSettings(); settingsWindow?.selectTab(Int(tab) ?? 0) }
+        if env["COMPANION_SCALE_DEMO"] != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { Settings.shared.scale = 0.6 } }
+        if env["COMPANION_PRINT_CONTEXT"] != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { print("CONTEXT:\n" + self.agentContext + "\nWINDOW: " + self.activeWindowDescription()); fflush(stdout) }
+        }
+        if let id = env["COMPANION_SWITCH_TO"] { DispatchQueue.main.asyncAfter(deadline: .now() + 20) { Settings.shared.character = id } }
+        if env["COMPANION_POSTURE_PREVIEW"] != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.setPosturePreview(true) } }
+        if let plan = env["COMPANION_SCALE_AT"] {   // e.g. "18:0.6,28:1.4" — seconds:scale
+            for step in plan.split(separator: ",") {
+                let p = step.split(separator: ":").compactMap { Double($0) }
+                if p.count == 2 { DispatchQueue.main.asyncAfter(deadline: .now() + p[0]) { Settings.shared.scale = p[1] } }
+            }
+        }
+        if let l = env["COMPANION_LIFE"], let life = Life(rawValue: l) { routines.setManual(life) }
+        if routines.life == .awake { window.say("Hi! Click the menu bar icon to chat with me.", mood: .happy) }
+        if ProcessInfo.processInfo.environment["COMPANION_DEMO"] != nil { runDemo() }
+        else if Settings.shared.greetOnLaunch && routines.life == .awake {
+            Task { @MainActor in
+                await agent.send("[The app just started. Greet the user briefly, taking the current time of day into account.]", silentOnError: true)
+            }
+        }
+    }
+
+    /// Smoke test: exercises speech, moods, walking and animations without the LLM.
+    private func runDemo() {
+        let steps: [(Double, () -> Void)] = [
+            (3, { self.window.say("I feel a little sad today...", mood: .sad) }),
+            (7, { _ = self.move(to: "top_left") }),
+            (11, { self.window.say("Ooh! Surprise!", mood: .surprised) }),
+            (14, { _ = self.move(to: "bottom_left") }),
+            (18, { _ = self.play(animation: "stand_casual_stretch") }),
+            (24, { _ = self.move(to: "center") }),
+            (28, { self.window.say("Hehe, that tickles.", mood: .shy) }),
+            (32, { _ = self.audio.play("安宁") }),
+            (36, { NSApp.terminate(nil) }),
+        ]
+        for (t, f) in steps { DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: f) }
+    }
+
+    /// Loads the character chosen in Settings and swaps it in without restarting.
+    private func switchCharacter() {
+        guard let device else { return }
+        do {
+            let kit = try CharacterCatalog.make(Settings.shared.character, device: device)
+            routines.perch.cancel(pauseFor: 8)
+            window.setCharacter(kit)
+            routines.characterName = kit.name
+            if routines.posturePreview { setPosturePreview(false) }
+            routines.reapplyLife()
+            settingsWindow?.refresh()
+            window.say("Hi! I'm \(kit.name) now.", mood: .happy)
+        } catch {
+            notice("Could not load that character.\n\(error)")
+        }
+    }
+
+    /// Settings → Posture "Preview": sit in place with a guide line where the window edge would be.
+    private func setPosturePreview(_ on: Bool) {
+        guard !on || window.director.canPerch else { return }
+        routines.posturePreview = on
+        if on {
+            routines.perch.cancel(pauseFor: 3600)
+            window.director.sit()
+        } else {
+            window.director.standUp()
+            routines.perch.resume()
+        }
+        window.showSeatGuide(on)
+    }
+
+    private func notice(_ text: String) {
+        let a = NSAlert()
+        a.messageText = "Desktop Companion"
+        a.informativeText = text
+        a.runModal()
+    }
+
+    private func fatalAlert(_ text: String) {
+        let a = NSAlert()
+        a.messageText = "Desktop Companion"
+        a.informativeText = text
+        a.runModal()
+        NSApp.terminate(nil)
+    }
+
+    // MARK: Menu bar
+
+    private func buildStatusItem() {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem.button?.title = "✦"
+
+        let menu = NSMenu()
+        menu.addItem(item("Open Chat / Command Prompt", #selector(openChat), "t"))
+        topItem = item("Always on Top", #selector(toggleTop), "")
+        topItem.state = Settings.shared.alwaysOnTop ? .on : .off
+        menu.addItem(topItem)
+        perchItem = item("Sit on Windows", #selector(togglePerch), "")
+        perchItem.state = Settings.shared.perch ? .on : .off
+        menu.addItem(perchItem)
+        menu.addItem(item("Settings…", #selector(openSettings), ","))
+        menu.addItem(item("Import Model…", #selector(importModelAction), ""))
+        if !CharacterCatalog.live2DAvailable { menu.addItem(item("Download Live2D…", #selector(downloadLive2D), "")) }
+
+        let corner = NSMenuItem(title: "Move to Corner", action: nil, keyEquivalent: "")
+        let sub = NSMenu()
+        for a in Anchor.allCases {
+            let i = item(a.rawValue.replacingOccurrences(of: "_", with: " ").capitalized, #selector(moveToCorner(_:)), "")
+            i.representedObject = a.rawValue
+            sub.addItem(i)
+        }
+        corner.submenu = sub
+        menu.addItem(corner)
+
+        let life = NSMenuItem(title: "Sleep / Rest", action: nil, keyEquivalent: "")
+        let lifeMenu = NSMenu()
+        for (t, sel) in [("Wake Up", #selector(wakeUp)), ("Rest on Sofa", #selector(restNow)), ("Go to Sleep", #selector(sleepNow))] {
+            lifeMenu.addItem(item(t, sel, ""))
+        }
+        life.submenu = lifeMenu
+        menu.addItem(life)
+
+        menu.addItem(.separator())
+        menu.addItem(item("Stop Music", #selector(stopMusic), ""))
+        menu.addItem(item("Quit", #selector(quit), "q"))
+        statusItem.menu = menu
+    }
+
+    private func item(_ title: String, _ action: Selector, _ key: String) -> NSMenuItem {
+        let i = NSMenuItem(title: title, action: action, keyEquivalent: key)
+        i.target = self
+        return i
+    }
+
+    @objc private func openChat() { chat.present() }
+    @objc private func toggleTop() { Settings.shared.alwaysOnTop.toggle(); topItem.state = Settings.shared.alwaysOnTop ? .on : .off }
+    @objc private func importModelAction() { importModel() }
+    @objc private func downloadLive2D() { Live2DInstaller.run() }
+    @objc private func togglePerch() { Settings.shared.perch.toggle(); perchItem.state = Settings.shared.perch ? .on : .off }
+    @objc private func wakeUp() { routines.setManual(.awake) }
+    @objc private func restNow() { routines.setManual(.resting) }
+    @objc private func sleepNow() { routines.setManual(.sleeping) }
+    @objc private func openSettings() {
+        if settingsWindow == nil { settingsWindow = SettingsWindow(actions: SettingsActions(
+            sleep: { [weak self] in self?.routines.setManual(.sleeping) },
+            rest: { [weak self] in self?.routines.setManual(.resting) },
+            wake: { [weak self] in self?.routines.setManual(.awake) },
+            checkIn: { [weak self] in self?.routines.checkInNow() },
+            resetPosition: { [weak self] in self?.window.move(to: .bottom_right) },
+            currentWindow: { [weak self] in self?.routines.activeWindowDescription() ?? "" },
+            characterName: { [weak self] in self?.routines.characterName ?? "" },
+            effectivePosture: { [weak self] in self?.window.director.effectivePosture ?? Posture() },
+            canPerch: { [weak self] in self?.window.director.canPerch ?? false },
+            importModel: { [weak self] in self?.importModel() },
+            downloadLive2D: { Live2DInstaller.run() },
+            posturePreview: { [weak self] on in self?.setPosturePreview(on) },
+            isPreviewing: { [weak self] in self?.routines.posturePreview ?? false })) }
+        settingsWindow?.present()
+    }
+    @objc private func moveToCorner(_ s: NSMenuItem) {
+        routines.perch.cancel(pauseFor: 60)
+        if let raw = s.representedObject as? String, let a = Anchor(rawValue: raw) { window.move(to: a) }
+    }
+    @objc private func stopMusic() { audio.stop() }
+    @objc private func quit() { NSApp.terminate(nil) }
+
+    // MARK: CompanionActions
+
+    func say(_ text: String, mood: Mood) {
+        if routines.life == .sleeping { routines.setManual(.awake) }
+        window.say(text, mood: mood)
+        chat.append("Companion", text)
+    }
+
+    func move(to position: String) -> String {
+        routines.perch.cancel(pauseFor: 60)
+        let p = position.trimmingCharacters(in: .whitespaces).lowercased()
+        if let a = Anchor(rawValue: p) { window.move(to: a); return "moved to \(p)" }
+        let nums = p.split(whereSeparator: { ", ()".contains($0) }).compactMap { Double($0) }
+        if nums.count == 2 { window.move(toX: nums[0], y: nums[1]); return "moved to (\(nums[0]), \(nums[1]))" }
+        return "Invalid position. Use one of \(Anchor.allCases.map(\.rawValue).joined(separator: ", ")) or \"x,y\"."
+    }
+
+    // MARK: Asking the user
+
+    private var askContinuation: CheckedContinuation<String?, Never>?
+    private var askID = 0
+
+    func ask(_ question: String, choices: [String], placeholder: String?, mood: Mood, timeout: TimeInterval) async -> String? {
+        if askContinuation != nil { resolveAsk(nil, fromChat: false) }
+        if routines.life == .sleeping { routines.setManual(.awake) }
+        chat.append("Companion", question + (choices.isEmpty ? "" : "  [\(choices.joined(separator: " / "))]"))
+        askID += 1
+        let id = askID
+        return await withCheckedContinuation { (c: CheckedContinuation<String?, Never>) in
+            askContinuation = c
+            window.ask(question, choices: choices, placeholder: placeholder, mood: mood) { [weak self] answer in
+                self?.resolveAsk(answer, fromChat: false)
+            }
+            if let t = ProcessInfo.processInfo.environment["COMPANION_AUTOANSWER"] {   // test hook
+                DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
+                    if let self, self.askID == id { self.resolveAsk(t, fromChat: false) }
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + max(5, timeout)) { [weak self] in
+                if let self, self.askID == id, self.askContinuation != nil { self.resolveAsk(nil, fromChat: false) }
+            }
+        }
+    }
+
+    /// Completes the pending question exactly once, from the bubble, the chat panel, a timeout or a replacement.
+    private func resolveAsk(_ answer: String?, fromChat: Bool) {
+        guard let c = askContinuation else { return }
+        askContinuation = nil
+        window.endAsk()
+        if let answer, !fromChat { chat.append("You", answer) }
+        c.resume(returning: answer)
+    }
+
+    func hideBubble() { window.hideBubble() }
+
+    var agentContext: String { routines.agentContext }
+    func activeWindowDescription() -> String { routines.activeWindowDescription() }
+
+    func agentBusy(_ busy: Bool) {
+        let d = window.director
+        if busy { d.setMood(.thinking) } else if d.mood == .thinking { d.setMood(.idle) }
+    }
+
+    var animationNames: [String] { window.director.animationNames }
+
+    func play(animation: String) -> String {
+        window.director.play(animation) ? "playing \(animation)" : "No such animation: \(animation). Use list_animations."
+    }
+
+    /// Always asks the user first, showing the exact command.
+    func confirmAndRun(_ command: String) async -> String {
+        guard !command.isEmpty else { return "empty command" }
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "Allow the companion to run this command?"
+        alert.informativeText = command
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Run")
+        guard alert.runModal() == .alertSecondButtonReturn else { return "User denied the command." }
+
+        return await Task.detached { () -> String in
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+            p.arguments = ["-c", command]
+            let pipe = Pipe()
+            p.standardOutput = pipe
+            p.standardError = pipe
+            do { try p.run() } catch { return "Failed to start: \(error.localizedDescription)" }
+            let killer = DispatchWorkItem { if p.isRunning { p.terminate() } }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 30, execute: killer)
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            p.waitUntilExit()
+            killer.cancel()
+            var out = String(decoding: data, as: UTF8.self)
+            if out.count > 4000 { out = String(out.prefix(4000)) + "\n…[truncated]" }
+            return "exit \(p.terminationStatus)\n\(out)"
+        }.value
+    }
+}

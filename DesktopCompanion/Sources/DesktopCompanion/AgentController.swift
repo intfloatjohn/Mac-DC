@@ -1,0 +1,288 @@
+import AppKit
+
+struct AgentConfig {
+    var baseURL = "http://localhost:11434/v1/chat/completions"
+    var model = "llama3.1"
+    var apiKey = ""
+    var systemPrompt = """
+    You are a small, friendly desktop companion living on the user's screen (your name and look are given below). You talk through a speech bubble.
+
+    Dialogue rules:
+    - Speak ONLY by calling `say`. Keep each line short (1–2 sentences) and pick a fitting mood. For longer replies, call `say` several times in a row; each call is shown for a moment before the next one.
+    - When you need information or a decision from the user (their name, a choice, a confirmation), call `ask_user`. It shows an input box (and optional choice buttons) and returns the user's answer. Don't ask when you can just decide, and don't ask more than one question at a time.
+    - Use `pause` for a beat between lines, `hide_bubble` to clear the bubble, `play_animation` to act (see `list_animations`), `move_to` to walk around, and the music tools when asked.
+    - You can always see the current time in this prompt, and `get_time` refreshes it. Use `set_reminder` when the user wants to be reminded of something later.
+    - `get_active_window` tells you which app/window the user has in front (only if they enabled that in Settings).
+    - Some messages in brackets, like "[Periodic check-in ...]", come from the app, not the user. For those, only speak or act if it feels natural and useful; otherwise reply with exactly NOOP and nothing else. Never repeat yourself.
+    - Respect your own state: when you are resting or sleeping you are quiet.
+    - Only use `run_command` when really needed; the user must approve each command.
+    """
+
+    static func load() -> AgentConfig {
+        var cfg = AgentConfig()
+        let fm = FileManager.default
+        let paths = [URL(fileURLWithPath: fm.currentDirectoryPath).appendingPathComponent("config.json"),
+                     Assets.root.deletingLastPathComponent().appendingPathComponent("config.json")]
+        if let url = paths.first(where: { fm.fileExists(atPath: $0.path) }),
+           let data = try? Data(contentsOf: url),
+           let d = try? JSONDecoder().decode(Partial.self, from: data) {
+            cfg.baseURL = d.baseURL ?? cfg.baseURL
+            cfg.model = d.model ?? cfg.model
+            cfg.apiKey = d.apiKey ?? cfg.apiKey
+            cfg.systemPrompt = d.systemPrompt ?? cfg.systemPrompt
+        }
+        let env = ProcessInfo.processInfo.environment
+        cfg.baseURL = env["COMPANION_BASE_URL"] ?? cfg.baseURL
+        cfg.model = env["COMPANION_MODEL"] ?? cfg.model
+        cfg.apiKey = env["COMPANION_API_KEY"] ?? env["OPENAI_API_KEY"] ?? cfg.apiKey
+        return cfg
+    }
+
+    private struct Partial: Codable {
+        var baseURL, model, apiKey, systemPrompt: String?
+    }
+}
+
+/// Handlers the agent uses to act on the app; implemented by AppDelegate.
+@MainActor
+protocol CompanionActions: AnyObject {
+    func say(_ text: String, mood: Mood)
+    /// Shows a question with an input box / choices. Returns the answer, or nil if dismissed or timed out.
+    func ask(_ question: String, choices: [String], placeholder: String?, mood: Mood, timeout: TimeInterval) async -> String?
+    func hideBubble()
+    func move(to position: String) -> String
+    var audio: AudioController { get }
+    func confirmAndRun(_ command: String) async -> String
+    func agentBusy(_ busy: Bool)
+    var animationNames: [String] { get }
+    func play(animation: String) -> String
+    /// Lines describing the companion's state, schedule and (if allowed) the user's active window, for the system prompt.
+    var agentContext: String { get }
+    func activeWindowDescription() -> String
+}
+
+@MainActor
+final class AgentController {
+    private let config = AgentConfig.load()
+    private weak var actions: CompanionActions?
+    private var history: [[String: Any]] = []
+    private var pending: [String] = []       // messages that arrived while the agent was busy
+    private var busy = false
+    private var reminders: [UUID: Task<Void, Never>] = [:]
+
+    var isBusy: Bool { busy }
+
+    init(actions: CompanionActions) { self.actions = actions }
+
+    // MARK: Time
+
+    static func timeDescription(_ date: Date = Date()) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US")
+        f.dateStyle = .full
+        f.timeStyle = .short
+        let hour = Calendar.current.component(.hour, from: date)
+        let part = hour < 5 ? "night" : hour < 12 ? "morning" : hour < 17 ? "afternoon" : hour < 21 ? "evening" : "night"
+        return "\(f.string(from: date)) (\(part), time zone \(TimeZone.current.identifier))"
+    }
+
+    private func systemMessage() -> [String: Any] {
+        var text = config.systemPrompt + "\n\nCurrent local date and time: " + Self.timeDescription()
+        if let ctx = actions?.agentContext, !ctx.isEmpty { text += "\n" + ctx }
+        return ["role": "system", "content": text]
+    }
+
+    // MARK: Tool schema
+
+    private static func tool(_ name: String, _ desc: String, _ props: [String: Any] = [:], required: [String] = []) -> [String: Any] {
+        ["type": "function",
+         "function": ["name": name, "description": desc,
+                      "parameters": ["type": "object", "properties": props, "required": required]]]
+    }
+
+    private static let moodSchema: [String: Any] = ["type": "string", "enum": Mood.allCases.map(\.rawValue)]
+
+    private let tools: [[String: Any]] = [
+        tool("say", "Show a line of dialogue in the speech bubble (with the matching mood animation). Returns after the line has been on screen long enough to read, unless wait is false.",
+             ["text": ["type": "string"], "mood": moodSchema,
+              "wait": ["type": "boolean", "description": "Wait for the line to be read before returning (default true)."]], required: ["text"]),
+        tool("ask_user", "Ask the user a question. Shows the question with a text input box and optional choice buttons, waits, and returns what the user answered (or that they dismissed it).",
+             ["question": ["type": "string"],
+              "choices": ["type": "array", "items": ["type": "string"], "description": "Optional quick-answer buttons (the user can still type)."],
+              "placeholder": ["type": "string", "description": "Hint text inside the input box."],
+              "mood": moodSchema,
+              "timeout_seconds": ["type": "number", "description": "How long to wait (default 120)."]], required: ["question"]),
+        tool("pause", "Wait a moment between lines of dialogue.", ["seconds": ["type": "number"]], required: ["seconds"]),
+        tool("hide_bubble", "Clear the speech bubble."),
+        tool("get_time", "Get the current local date, time and time zone."),
+        tool("get_active_window", "Get the app (and window title, if the user allowed it) the user is currently working in."),
+        tool("set_reminder", "Remind the user later. After the delay you will be woken up with the note so you can tell them.",
+             ["minutes": ["type": "number"], "note": ["type": "string"]], required: ["minutes", "note"]),
+        tool("move_to", "Walk the companion. position is an anchor (bottom_right, bottom_left, top_right, top_left, center) or \"x,y\" in points from the top-left of the screen.",
+             ["position": ["type": "string"]], required: ["position"]),
+        tool("play_animation", "Play one of the character's Spine animations by exact name (see list_animations). Names starting with emoji_ change the facial expression, talk_ move the mouth, anything else is a full-body action.",
+             ["name": ["type": "string"]], required: ["name"]),
+        tool("list_animations", "List every animation name the character can play."),
+        tool("list_music", "List available music tracks."),
+        tool("play_music", "Play a track by (partial) filename.", ["track": ["type": "string"]], required: ["track"]),
+        tool("stop_music", "Stop music playback."),
+        tool("run_command", "Run a shell command. The user must approve it first.",
+             ["command": ["type": "string"]], required: ["command"])
+    ]
+
+    // MARK: Chat loop
+
+    /// Sends a user message. Messages that arrive while the agent is busy are queued and folded into its next step.
+    /// `silentOnError` suppresses the "couldn't reach the model" bubble (used for the launch greeting).
+    func send(_ userText: String, silentOnError: Bool = false, dropIfNoop: Bool = false) async {
+        guard let actions else { return }
+        pending.append(userText)
+        guard !busy else { return }
+        busy = true
+        actions.agentBusy(true)
+        defer { busy = false; actions.agentBusy(false) }
+
+        let startIndex = history.count
+        do {
+            var rounds = 0
+            while rounds < Settings.shared.maxSteps {
+                if !pending.isEmpty {
+                    for m in pending { history.append(["role": "user", "content": m]) }
+                    pending.removeAll()
+                }
+                rounds += 1
+                var reply = try await complete()
+                reply.removeValue(forKey: "reasoning_content")   // reasoning models reject it in later requests
+                history.append(reply)
+                let calls = reply["tool_calls"] as? [[String: Any]] ?? []
+                if calls.isEmpty {
+                    let text = (reply["content"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let isNoop = text.trimmingCharacters(in: CharacterSet(charactersIn: ".!\"'` ")).uppercased() == "NOOP"
+                    if isNoop && dropIfNoop && history.count == startIndex + 2 && pending.isEmpty {
+                        history.removeLast(2)          // an uneventful check-in leaves no trace in the context
+                        return
+                    }
+                    if !text.isEmpty && !isNoop { actions.say(text, mood: .speaking) }
+                    if pending.isEmpty { break } else { continue }
+                }
+                for call in calls {
+                    let fn = call["function"] as? [String: Any] ?? [:]
+                    let name = fn["name"] as? String ?? ""
+                    let args = Self.parseArgs(fn["arguments"])
+                    let result = await run(name, args)
+                    history.append(["role": "tool", "tool_call_id": call["id"] as? String ?? "", "content": result])
+                }
+            }
+            trimHistory()
+            if !pending.isEmpty {   // messages that arrived after the last step: answer them too
+                let next = pending.removeFirst()
+                Task { await self.send(next) }
+            }
+        } catch {
+            history.removeLast(history.count - (history.lastIndex { ($0["role"] as? String) == "user" } ?? history.count))
+            if !silentOnError { actions.say("Couldn't reach the model: \(error.localizedDescription)", mood: .sad) }
+        }
+    }
+
+    /// Keep the context bounded: drop the oldest turns but never start with an orphaned tool result.
+    private func trimHistory() {
+        guard history.count > 60 else { return }
+        history.removeFirst(history.count - 50)
+        while let first = history.first, (first["role"] as? String) != "user" { history.removeFirst() }
+    }
+
+    private static func parseArgs(_ raw: Any?) -> [String: Any] {
+        if let dict = raw as? [String: Any] { return dict }
+        if let s = raw as? String, let d = s.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] { return obj }
+        return [:]
+    }
+
+    private func complete() async throws -> [String: Any] {
+        guard let url = URL(string: config.baseURL) else { throw URLError(.badURL) }
+        var req = URLRequest(url: url, timeoutInterval: 120)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !config.apiKey.isEmpty { req.setValue("Bearer \(config.apiKey)", forHTTPHeaderField: "Authorization") }
+        req.httpBody = try JSONSerialization.data(withJSONObject: [
+            "model": config.model, "messages": [systemMessage()] + history, "tools": tools
+        ] as [String: Any])
+
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        if let http = resp as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            let body = String(data: data, encoding: .utf8) ?? ""
+            throw NSError(domain: "Agent", code: http.statusCode,
+                          userInfo: [NSLocalizedDescriptionKey: "HTTP \(http.statusCode) \(body.prefix(200))"])
+        }
+        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let msg = (json["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any] else {
+            throw URLError(.cannotParseResponse)
+        }
+        return msg
+    }
+
+    // MARK: Tool dispatch
+
+    private func mood(_ args: [String: Any], default d: Mood = .speaking) -> Mood {
+        Mood(rawValue: args["mood"] as? String ?? "") ?? d
+    }
+
+    private func run(_ name: String, _ args: [String: Any]) async -> String {
+        guard let actions else { return "app unavailable" }
+        switch name {
+        case "say":
+            let text = args["text"] as? String ?? ""
+            actions.say(text, mood: mood(args))
+            if (args["wait"] as? Bool) ?? true {
+                try? await Task.sleep(nanoseconds: UInt64(min(8, max(1.2, Double(text.count) * 0.06)) * 1e9))
+            }
+            return "ok"
+        case "ask_user":
+            let question = args["question"] as? String ?? ""
+            let choices = (args["choices"] as? [Any])?.compactMap { $0 as? String } ?? []
+            let timeout = (args["timeout_seconds"] as? Double) ?? 120
+            let answer = await actions.ask(question, choices: choices, placeholder: args["placeholder"] as? String,
+                                           mood: mood(args, default: .happy), timeout: timeout)
+            if let answer { return "The user answered: \(answer)" }
+            return "The user did not answer (dismissed or timed out)."
+        case "pause":
+            let s = min(30, max(0, (args["seconds"] as? Double) ?? 1))
+            try? await Task.sleep(nanoseconds: UInt64(s * 1e9))
+            return "ok"
+        case "hide_bubble":
+            actions.hideBubble(); return "ok"
+        case "get_time":
+            return Self.timeDescription()
+        case "get_active_window":
+            return actions.activeWindowDescription()
+        case "set_reminder":
+            let minutes = min(24 * 60, max(0.1, (args["minutes"] as? Double) ?? 1))
+            let note = args["note"] as? String ?? "reminder"
+            let id = UUID()
+            reminders[id] = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(minutes * 60 * 1e9))
+                guard !Task.isCancelled, let self else { return }
+                self.reminders[id] = nil
+                await self.send("[Reminder you set has fired: \"\(note)\". It is now \(Self.timeDescription()). Tell the user.]")
+            }
+            return "Reminder set for \(Self.timeDescription(Date().addingTimeInterval(minutes * 60)))."
+        case "move_to":
+            return actions.move(to: args["position"] as? String ?? "")
+        case "play_animation":
+            return actions.play(animation: args["name"] as? String ?? "")
+        case "list_animations":
+            return actions.animationNames.joined(separator: ", ")
+        case "list_music":
+            let t = actions.audio.listTracks()
+            return t.isEmpty ? "No tracks found." : t.joined(separator: "\n")
+        case "play_music":
+            return actions.audio.play(args["track"] as? String ?? "")
+        case "stop_music":
+            actions.audio.stop(); return "stopped"
+        case "run_command":
+            return await actions.confirmAndRun(args["command"] as? String ?? "")
+        default:
+            return "unknown tool \(name)"
+        }
+    }
+}

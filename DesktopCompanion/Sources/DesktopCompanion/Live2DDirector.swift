@@ -1,0 +1,210 @@
+#if canImport(CLive2D)
+import AppKit
+import CLive2D
+
+/// Behaviour for a Live2D model. Live2D models have idle/tap motions and expressions rather than a full body
+/// animation set, so moods map to expressions (by name) or tap motions, talking drives the lip-sync parameter,
+/// the eyes and head follow the mouse, and sleeping/resting/walking/falling are done with parameter offsets.
+final class Live2DDirector: CompanionRig {
+    private let renderer: Live2DRenderer
+    private var m: OpaquePointer { renderer.model }
+    private weak var host: CharacterHost?
+
+    private(set) var mood = Mood.idle
+    private(set) var life = Life.awake
+    private(set) var isWalking = false
+    private(set) var perched = false
+    var tint: Daylight.RGB = (1, 1, 1)
+
+    private var awakeRect = CGRect.zero
+    private let groups: [(name: String, count: Int)]
+    private let actionGroups: [String]        // non-idle groups, e.g. TapBody
+    private let expressions: [String]
+    private let neutralExpression: String?
+    private var moodExpression: [Mood: String] = [:]
+
+    private var time: Float = 0
+    private var talkRemaining: Float = 0
+    private var expressionAge: Float = 0
+    private var idleClock: Float = 0
+    private var nextFidget: Float = 30
+    private var sleepW: Float = 0, restW: Float = 0, fallW: Float = 0, walkW: Float = 0
+    private var falling = false
+    private var fade: Float = 1
+
+    init(renderer: Live2DRenderer) {
+        self.renderer = renderer
+        groups = renderer.motionGroups
+        actionGroups = groups.filter { !$0.name.lowercased().contains("idle") && $0.count > 0 }.map(\.name)
+        expressions = renderer.expressionNames
+        neutralExpression = expressions.first { ["normal", "neutral", "default"].contains($0.lowercased()) }
+        let keywords: [Mood: [String]] = [
+            .happy: ["smile", "happy", "joy", "laugh", "glad"], .sad: ["sad", "cry", "tear"],
+            .angry: ["angry", "anger", "mad"], .surprised: ["surprise", "shock"],
+            .shy: ["blush", "shy", "embarrass"], .sleepy: ["sleep", "tired", "drowsy"],
+            .thinking: ["think", "doubt", "confus", "question"],
+        ]
+        for (mood, words) in keywords {
+            if let e = expressions.first(where: { name in words.contains { name.lowercased().contains($0) } }) { moodExpression[mood] = e }
+        }
+        rollFidget()
+    }
+
+    var animationNames: [String] {
+        groups.flatMap { g in (0..<g.count).map { "motion/\(g.name)/\($0)" } } + expressions.map { "expression/\($0)" }
+    }
+
+    /// Live2D characters don't sit on windows (no sit pose), so these only satisfy the protocol.
+    var seatPoint: CGPoint { CGPoint(x: awakeRect.midX, y: awakeRect.minY) }
+    var sitTop: CGFloat { awakeRect.maxY }
+    var canPerch: Bool { false }
+    var effectivePosture: Posture { Posture() }
+    func applyPosture(_ p: Posture) {}
+
+    func attach(renderer: CharacterRenderer, host: CharacterHost) {
+        if awakeRect == .zero { awakeRect = renderer.bounds }
+        self.host = host
+    }
+
+    // MARK: Per frame
+
+    func tick(_ dt: Float) {
+        time += dt
+        func approach(_ v: inout Float, _ target: Float, _ speed: Float) { v += (target - v) * min(1, dt * speed) }
+        approach(&sleepW, life == .sleeping ? 1 : 0, 1.2)
+        approach(&restW, life == .resting ? 1 : 0, 1.5)
+        approach(&walkW, isWalking ? 1 : 0, 5)
+        approach(&fallW, falling ? 1 : 0, 8)
+
+        // Talking: a syllable-like mouth movement.
+        var lip: Float = 0
+        if talkRemaining > 0 {
+            talkRemaining -= dt
+            lip = abs(sin(time * 9.5)) * (0.55 + 0.45 * sin(time * 2.7 + 1)) + 0.1
+        }
+        l2d_set_lipsync(m, max(0, min(1, lip)))
+
+        // Eyes: closed asleep, heavy while resting, wide while falling.
+        if sleepW > 0.01 { l2d_set_eyes(m, 0, sleepW) }
+        else if fallW > 0.01 { l2d_set_eyes(m, 1.2, fallW) }
+        else if restW > 0.01 { l2d_set_eyes(m, 0.65, restW * 0.8) }
+        else { l2d_set_eyes(m, 1, 0) }
+
+        // Head/body offsets: sleepy tilt, walking waddle, falling flail.
+        l2d_clear_offsets(m)
+        let waddle = sin(time * 8)
+        l2d_add_offset(m, "ParamAngleZ", sleepW * 12 + walkW * waddle * 5 + fallW * sin(time * 20) * 8)
+        l2d_add_offset(m, "ParamAngleY", -sleepW * 15 + fallW * 20)
+        l2d_add_offset(m, "ParamBodyAngleZ", walkW * waddle * 6 + sleepW * 4)
+        l2d_add_offset(m, "ParamBodyAngleY", walkW * abs(waddle) * 4)
+
+        // Look at the mouse pointer (awake only).
+        if life != .sleeping, let host {
+            let head = host.screenPoint(model: CGPoint(x: awakeRect.midX, y: awakeRect.minY + awakeRect.height * 0.85))
+            let mouse = NSEvent.mouseLocation
+            let k: CGFloat = 350
+            l2d_set_look(m, Float(max(-1, min(1, (mouse.x - head.x) / k))), Float(max(-1, min(1, (mouse.y - head.y) / k))))
+        } else {
+            l2d_set_look(m, 0, 0)
+        }
+
+        renderer.modelColor = SIMD4(tint.r * (1 - sleepW * 0.15), tint.g * (1 - sleepW * 0.15), tint.b * (1 - sleepW * 0.1), fade)
+
+        if mood != .idle && talkRemaining <= 0 {
+            expressionAge += dt
+            if expressionAge > 7 { clearExpression() }
+        }
+        if mood == .idle && talkRemaining <= 0 && !isWalking && life != .sleeping && Settings.shared.fidgets {
+            idleClock += dt
+            if idleClock >= nextFidget { rollFidget(); if life == .awake { playAction() } }
+        }
+    }
+
+    // MARK: Moods & speech
+
+    func setMood(_ new: Mood) {
+        guard new != .speaking, life != .sleeping else { return }
+        mood = new
+        expressionAge = 0
+        idleClock = 0
+        if new == .idle { clearExpression(); return }
+        if let e = moodExpression[new] {
+            l2d_set_expression(m, e)
+        } else if [.happy, .surprised, .shy].contains(new) && life == .awake && !perched {
+            playAction()
+        }
+    }
+
+    private func clearExpression() {
+        mood = .idle
+        if let n = neutralExpression { l2d_set_expression(m, n) } else { l2d_set_expression(m, nil) }
+    }
+
+    func speak(characters: Int) {
+        guard life != .sleeping else { return }
+        talkRemaining = max(1.5, Float(characters) * 0.07)
+        idleClock = 0
+    }
+
+    func stopTalking() { talkRemaining = 0 }
+
+    func poke() {
+        guard life != .sleeping else { return }
+        if let e = moodExpression[.shy] ?? moodExpression[.happy] { l2d_set_expression(m, e); mood = .shy; expressionAge = 0 }
+        playAction()
+    }
+
+    /// "motion/<Group>/<index>" or "expression/<name>" (see animationNames).
+    func play(_ name: String) -> Bool {
+        let parts = name.split(separator: "/", maxSplits: 2).map(String.init)
+        if parts.count == 2, parts[0] == "expression", expressions.contains(parts[1]) {
+            l2d_set_expression(m, parts[1]); mood = .happy; expressionAge = 0
+            return true
+        }
+        if parts.count == 3, parts[0] == "motion", let i = Int(parts[2]), groups.contains(where: { $0.name == parts[1] && i < $0.count }) {
+            idleClock = 0
+            return l2d_start_motion(m, parts[1], Int32(i), 2) != 0
+        }
+        return false
+    }
+
+    private func playAction() {
+        guard let g = actionGroups.randomElement(), let count = groups.first(where: { $0.name == g })?.count, count > 0 else { return }
+        _ = l2d_start_motion(m, g, Int32.random(in: 0..<Int32(count)), 2)
+    }
+
+    private func rollFidget() {
+        idleClock = 0
+        let avg = Float(Settings.shared.fidgetSeconds) * 1.5
+        nextFidget = Float.random(in: avg * 0.6...avg * 1.4)
+    }
+
+    // MARK: Movement & perching
+
+    func startWalk(toLeft: Bool) { if life == .awake { isWalking = true } }
+    func endWalk(toLeft: Bool) { isWalking = false; idleClock = 0 }
+    func sit() {}
+    func standUp() { perched = false }
+    func startFalling() { perched = false; isWalking = false; falling = true; stopTalking() }
+    func landed() {
+        falling = false
+        if let e = moodExpression[.surprised] { l2d_set_expression(m, e) }
+        mood = .surprised; expressionAge = 0
+        playAction()
+    }
+
+    // MARK: Life
+
+    func setLife(_ new: Life, instant: Bool) {
+        life = new
+        isWalking = false
+        perched = false
+        if new == .sleeping { stopTalking(); clearExpression() }
+        if instant {
+            sleepW = new == .sleeping ? 1 : 0
+            restW = new == .resting ? 1 : 0
+        }
+        rollFidget()
+    }
+}
+#endif

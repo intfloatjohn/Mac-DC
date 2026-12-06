@@ -1,0 +1,120 @@
+# Desktop Companion for macOS
+
+A native macOS desktop companion (Swift, AppKit, Metal) that lives on your screen. It renders **Spine** and **Live2D** characters, talks through a speech bubble driven by any OpenAI-compatible LLM (DeepSeek, OpenAI, Ollama…), and can walk around, sit on top of your windows, sleep at night, react to the app you're using, play music and run approved shell commands.
+
+> **Characters are not included.** The repository contains only code. On first launch you can download Live2D (it comes with free sample characters) or import your own Spine/Live2D model. See [Characters](#characters).
+
+---
+
+## Quick start
+
+Requirements: macOS 13+, Apple Silicon or Intel, Xcode or the Command Line Tools (Swift 5.9+).
+
+```bash
+git clone <this repo>
+cd <repo>/DesktopCompanion
+swift build -c release
+.build/release/DesktopCompanion
+```
+
+On first launch, with no character installed, the app offers to:
+- **Download Live2D…**: fetches Live2D's Cubism SDK for Native from live2d.com after you accept Live2D's licenses, installs the free sample characters, then rebuilds and restarts itself with Live2D enabled (1–3 minutes). The same thing from the terminal: `scripts/setup-live2d.sh`, then `swift build -c release`.
+- **Import Model…**: pick a Spine 4.2 skeleton or a Live2D `.model3.json`.
+
+The app lives in the menu bar (✦): chat, settings, import, sleep/rest, quit.
+
+### Connect an AI model
+
+Copy `config.example.json` to `config.json` (in `DesktopCompanion/`) and fill in your endpoint, model and key:
+
+```json
+{ "baseURL": "https://api.deepseek.com/chat/completions", "model": "deepseek-chat", "apiKey": "YOUR_API_KEY" }
+```
+
+Any OpenAI-compatible Chat Completions endpoint with tool calling works: e.g. Ollama at `http://localhost:11434/v1/chat/completions` (no key). Environment variables `COMPANION_BASE_URL`, `COMPANION_MODEL` and `COMPANION_API_KEY` override the file. `config.json` is git-ignored; never commit your key.
+
+---
+
+## Characters
+
+Pick the character in **Settings → Appearance → Character**. Switching is live.
+
+| Kind | How to add | Notes |
+|------|-----------|-------|
+| **Live2D** (`.model3.json`) | Download Live2D (installs 7 sample models), or **Import Model…** | Needs the Cubism SDK (see below). Idle/tap motions, expressions, physics, eye blink, lip sync while talking, eyes and head follow the mouse. |
+| **Spine 4.2** (`.skel` / `.json` + `.atlas` + images) | **Import Model…** or `DesktopCompanion --import model.skel` | Animations are chosen by name: `idle`, `walk`/`run`, `talk`, mood words (`happy`, `sad`, `angry`, `surprise`…), `sleep`, `sit`, `blink`; the rest become idle fidgets. |
+| **Lilith** (Spine) | Place `Lilith.skel`, `Lilith.atlas`, `Lilith*.png` in `Assets/Spine/` | The original character this app was built around. Her art comes from a commercial game and is **not** included. She has the full behaviour set: sleeping in bed, resting on a sofa, sitting on windows, 146 animations. |
+
+Imported models are copied into `Assets/Spine/<Name>/` or `Assets/Live2D/<Name>/`.
+
+### Live2D setup
+
+Live2D's Cubism Core is proprietary, so it is downloaded by you rather than shipped here. Either:
+- in the app: **Download Live2D…** (menu bar, Settings → Appearance, or the first-run dialog), or
+- in the terminal: `scripts/setup-live2d.sh` (asks you to accept the licenses; `--yes` skips the prompt), then `swift build -c release`.
+
+Both download `CubismSdkForNative-5-r.4.1.zip` from live2d.com, verify its SHA-256, install the Core and Framework into `ThirdParty/` and the sample models into `Assets/Live2D/`. `Package.swift` detects the SDK and compiles Live2D support in automatically; without it the app builds Spine-only.
+
+---
+
+## Features
+
+- **Rendering**: own Metal renderers on the official runtimes: [spine-c 4.2](https://github.com/EsotericSoftware/spine-runtimes) (meshes, clipping, blend modes, physics) and the Cubism Core + Framework (render order, clipping and inverted masks, multiply/screen colours, blend modes). Transparent click-through window: only the character itself takes clicks.
+- **AI agent** with tools: `say` (paced dialogue with moods), `ask_user` (input box and choice buttons in the bubble), `pause`, `hide_bubble`, `get_time`, `set_reminder`, `get_active_window`, `move_to` (walks there), `play_animation` / `list_animations`, music, and `run_command` (only after you approve the exact command). It always knows the date and time, its own state and schedule.
+- **Proactive loop**: checks in on an interval you choose and stays silent when there's nothing natural to say.
+- **Life**: idle fidgets, wandering, click reactions; sleep and rest hours; daylight tint (warm at dawn/dusk, blue at night).
+- **Sitting on windows** (Lilith): walks over, hops onto the front window's top edge, rides along when you move it, hops to the next window, falls off if it closes. Live2D and imported Spine characters stay on the desktop.
+- **Awareness** (off by default): sees the frontmost app (optionally the window title) and can comment when you switch apps; ignore list. When on, that information is sent to your AI model.
+
+## Settings (menu bar ✦ → Settings…, ⌘,)
+
+| Tab | Contents |
+|-----|----------|
+| Appearance | Character, Import Model, Download Live2D, size 40–160 %, bubble linger, keep above windows |
+| Posture | Lilith's seat height on windows, with a live preview and window-edge guide |
+| Agent | Check-in interval (off / 5–120 min), max tool steps per turn, greet on launch, check in now |
+| Behavior | Idle fidgets, click reactions, sit on windows, wandering |
+| Schedule | Sleep hours, rest hours, daylight tint (sunrise/sunset, strength), wake/rest/sleep now |
+| Awareness | Active app / window title, reactions with cooldown, ignore list |
+
+---
+
+## Project layout
+
+```text
+DesktopCompanion/
+├── Package.swift                 # detects the Live2D SDK in ThirdParty/ and adds Live2D targets if present
+├── config.example.json           # copy to config.json (git-ignored)
+├── scripts/setup-live2d.sh       # downloads + installs the Cubism SDK and sample models
+├── Assets/{Spine,Live2D,Music}/  # user-provided characters and music (git-ignored except READMEs)
+├── ThirdParty/                   # Cubism SDK goes here after setup (git-ignored)
+└── Sources/
+    ├── CSpine/                   # spine-c 4.2 runtime (Spine Runtimes License)
+    ├── CLive2D/                  # C wrapper around the Cubism Framework (built only with the SDK)
+    └── DesktopCompanion/
+        ├── AppDelegate.swift, Routines.swift, Perch.swift, Settings*.swift, AgentController.swift, …
+        ├── Character.swift        # renderer/rig protocols, camera, character catalog + import
+        ├── SpineRenderer.swift, CompanionDirector.swift (Lilith), GenericSpineDirector.swift (imported Spine)
+        ├── Live2DRenderer.swift, Live2DDirector.swift, Live2DInstaller.swift
+        └── CompanionWindow.swift, CharacterView.swift, BubbleView.swift, ChatPanel.swift
+```
+
+### Developer hooks
+
+```bash
+.build/release/DesktopCompanion --dump                         # Lilith: list skins & animations
+.build/release/DesktopCompanion --import path/to/model.skel    # import a model from the terminal
+.build/release/DesktopCompanion --snapshot-character out.png "live2d:/path/Model.model3.json" 1.5 "expression/Smile"
+.build/release/DesktopCompanion --test-window                  # a window that slides and closes (perch testing)
+COMPANION_DEMO=1 .build/release/DesktopCompanion               # scripted smoke test (Lilith)
+COMPANION_PERCH_LOG=1 / COMPANION_SETTINGS=<tab> / COMPANION_LIFE=sleeping|resting|awake / COMPANION_SCALE_AT="13:0.7,20:1.2"
+```
+
+---
+
+## Licensing and third-party software
+
+- This project's own source code: no license file has been chosen yet; until one is added, all rights are reserved by the author.
+- **spine-c runtime** (`Sources/CSpine`): Spine Runtimes License (see `Sources/CSpine/LICENSE`). Using it requires a Spine Editor license for your own products.
+- **Live2D Cubism SDK** (downloaded, not included): Cubism Core under the Live2D Proprietary Software License; Cubism Framework under the Live2D Open Software License; sample models under the Free Material License. Free for individuals and small businesses; read the terms before distributing anything that contains them.
+- **Lilith** character art and the game's music are third-party copyrighted material and are not part of this repository.
