@@ -95,11 +95,7 @@ final class CharacterView: MTKView, MTKViewDelegate, CharacterHost {
         swings = 0; swingDirection = 0; extremeX = downPoint.x
         downTime = Date()
         let viewPoint = convert(event.locationInWindow, from: nil)
-        if let target = renderer.touchTarget(viewPoint: viewPoint, viewSize: bounds.size) {
-            downPart = BodyPart.classify(name: target.name, point: target.point, figure: director.figureRect)
-        } else {
-            downPart = .chest
-        }
+        downPart = renderer.bodyPart(at: viewPoint, viewSize: bounds.size, figure: director.figureRect) ?? .chest
         holdTimer?.invalidate()
         if downPart == .head {
             holdTimer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: false) { [weak self] _ in
@@ -153,8 +149,7 @@ final class CharacterView: MTKView, MTKViewDelegate, CharacterHost {
         for y in stride(from: 4.0, to: bounds.height, by: 6) {
             for x in stride(from: 4.0, to: bounds.width, by: 6) {
                 let p = NSPoint(x: x, y: y)
-                if let t = renderer.touchTarget(viewPoint: p, viewSize: bounds.size),
-                   BodyPart.classify(name: t.name, point: t.point, figure: director.figureRect) == part { hits.append(p) }
+                if renderer.bodyPart(at: p, viewSize: bounds.size, figure: director.figureRect) == part { hits.append(p) }
             }
         }
         guard !hits.isEmpty else { return nil }

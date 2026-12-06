@@ -97,10 +97,9 @@ if let i = CommandLine.arguments.firstIndex(of: "--touch-map"), CommandLine.argu
     for row in stride(from: 590, to: 0, by: -12) {
         var line = ""
         for col in stride(from: 0, to: 360, by: 6) {
-            if let t = kit.renderer.touchTarget(viewPoint: CGPoint(x: col, y: row), viewSize: size) {
-                let part = BodyPart.classify(name: t.name, point: t.point, figure: kit.rig.figureRect)
+            if let part = kit.renderer.bodyPart(at: CGPoint(x: col, y: row), viewSize: size, figure: kit.rig.figureRect) {
                 line.append(letters[part]!)
-                if let n = t.name { names[part, default: []].insert(n) }
+                if let n = kit.renderer.touchTarget(viewPoint: CGPoint(x: col, y: row), viewSize: size)?.name { names[part, default: []].insert(n) }
             } else { line.append(" ") }
         }
         if line.contains(where: { $0 != " " }) { print(line) }

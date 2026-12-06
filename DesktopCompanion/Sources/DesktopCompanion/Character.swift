@@ -15,12 +15,19 @@ protocol CharacterRenderer: AnyObject {
     func hitTest(viewPoint: CGPoint, viewSize: CGSize) -> Bool
     /// What is under a view point: nil if nothing; otherwise the slot / hit-area name (if meaningful) and the model point.
     func touchTarget(viewPoint: CGPoint, viewSize: CGSize) -> (name: String?, point: CGPoint)?
+    /// Which body part is under a view point (nil = not on the character).
+    func bodyPart(at viewPoint: CGPoint, viewSize: CGSize, figure: CGRect) -> BodyPart?
     /// Measures the current pose and frames the camera on it immediately.
     func frameCamera(viewSize: CGSize)
     func preloadTextures()
 }
 
 extension CharacterRenderer {
+    func bodyPart(at viewPoint: CGPoint, viewSize: CGSize, figure: CGRect) -> BodyPart? {
+        guard let t = touchTarget(viewPoint: viewPoint, viewSize: viewSize) else { return nil }
+        return BodyPart.classify(name: t.name, point: t.point, figure: figure)
+    }
+
     var camera: (centerX: Float, bottomY: Float, scale: Float) { framing.camera }
     var viewSize: CGSize { get { framing.viewSize } set { framing.viewSize = newValue } }
     func setFrameTarget(_ rect: CGRect, animated: Bool) { framing.setTarget(rect, animated: animated) }

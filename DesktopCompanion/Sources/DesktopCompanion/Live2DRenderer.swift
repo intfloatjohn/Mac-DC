@@ -322,6 +322,103 @@ final class Live2DRenderer: CharacterRenderer {
         return (nil, p)
     }
 
+    // MARK: Body regions (works without hit areas or readable part names)
+
+    private struct Regions { var head: Set<Int>; var faceRect: CGRect; var chinY: CGFloat; var midX: CGFloat }
+    private var regions: Regions?
+
+    /// Finds the head by turning it (ParamAngleX/Y: everything that moves is head, hair, face, ornaments), and the
+    /// face by blinking and opening the mouth (eyes, brows, mouth). Done once, on the standing pose.
+    private func probeRegions() -> Regions? {
+        func snapshot() -> [[Float]] {
+            buildGeometry()
+            return items.map { it in Array(vertices[(it.vStart * 4)..<min(vertices.count, (it.vStart + (it.iCount > 0 ? 1 : 0)) * 4 + 4 * maxVertex(it))]) }
+        }
+        func changed(_ a: [[Float]], _ b: [[Float]], threshold: Float) -> Set<Int> {
+            var out = Set<Int>()
+            for d in 0..<min(a.count, b.count) where visible.indices.contains(d) && visible[d] && a[d].count == b[d].count {
+                var m: Float = 0
+                for k in stride(from: 0, to: a[d].count, by: 4) { m = max(m, abs(a[d][k] - b[d][k]) + abs(a[d][k + 1] - b[d][k + 1])) }
+                if m > threshold { out.insert(d) }
+            }
+            return out
+        }
+        l2d_clear_offsets(model); l2d_update(model, 0)
+        let base = snapshot()
+        guard bounds.height > 0 else { return nil }
+        let eps = Float(bounds.height) * 0.002
+        l2d_add_offset(model, "ParamAngleX", 30); l2d_add_offset(model, "ParamAngleY", 30); l2d_update(model, 0)
+        let head = changed(base, snapshot(), threshold: eps)
+        l2d_clear_offsets(model)
+        l2d_add_offset(model, "ParamEyeLOpen", -1); l2d_add_offset(model, "ParamEyeROpen", -1); l2d_add_offset(model, "ParamMouthOpenY", 1)
+        l2d_update(model, 0)
+        let features = changed(base, snapshot(), threshold: eps)
+        l2d_clear_offsets(model); l2d_update(model, 0); buildGeometry()
+        guard !head.isEmpty else { return nil }
+        func rect(_ set: Set<Int>) -> CGRect {
+            var r = CGRect.null
+            for d in set where d < items.count {
+                let it = items[d]
+                for k in stride(from: it.iStart, to: it.iStart + it.iCount, by: 1) {
+                    let v = Int(indices[k]) * 4
+                    r = r.union(CGRect(x: CGFloat(vertices[v]), y: CGFloat(vertices[v + 1]), width: 0, height: 0))
+                }
+            }
+            return r
+        }
+        let headRect = rect(head)
+        var face = rect(features.intersection(head))
+        if face.isNull || face.width <= 0 { face = headRect.insetBy(dx: headRect.width * 0.25, dy: headRect.height * 0.25) }
+        // Features (eyes, brows, mouth) sit inside the face: widen to cheeks and chin.
+        face = face.insetBy(dx: -face.width * 0.25, dy: -face.height * 0.35)
+        face = CGRect(x: face.minX, y: face.minY - face.height * 0.3, width: face.width, height: face.height * 1.3)   // down to the chin
+        return Regions(head: head, faceRect: face, chinY: min(face.minY, headRect.minY + headRect.height * 0.15), midX: headRect.midX)
+    }
+
+    private func maxVertex(_ it: Item) -> Int {
+        var m = 0
+        for k in stride(from: it.iStart, to: it.iStart + it.iCount, by: 1) { m = max(m, Int(indices[k]) - it.vStart) }
+        return m
+    }
+
+    func bodyPart(at viewPoint: CGPoint, viewSize: CGSize, figure: CGRect) -> BodyPart? {
+        guard hitTest(viewPoint: viewPoint, viewSize: viewSize) else { return nil }
+        if regions == nil { regions = probeRegions() }
+        let p = framing.modelPoint(view: viewPoint, viewSize: viewSize)
+        guard let r = regions else { return BodyPart.classify(name: nil, point: p, figure: figure) }
+        // Topmost drawable under the point.
+        let px = Float(p.x), py = Float(p.y)
+        let opac = l2d_opacities(model)!
+        var top: Int?
+        search: for d in order.reversed() where visible[d] && opac[d] > 0.3 && d < items.count {
+            let it = items[d]
+            var i = it.iStart
+            while i + 2 < it.iStart + it.iCount {
+                let a = Int(indices[i]) * 4, b = Int(indices[i + 1]) * 4, c = Int(indices[i + 2]) * 4
+                i += 3
+                let d1 = (px - vertices[b]) * (vertices[a + 1] - vertices[b + 1]) - (vertices[a] - vertices[b]) * (py - vertices[b + 1])
+                let d2 = (px - vertices[c]) * (vertices[b + 1] - vertices[c + 1]) - (vertices[b] - vertices[c]) * (py - vertices[c + 1])
+                let d3 = (px - vertices[a]) * (vertices[c + 1] - vertices[a + 1]) - (vertices[c] - vertices[a]) * (py - vertices[a + 1])
+                if !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0)) { top = d; break search }
+            }
+        }
+        if let t = top, r.head.contains(t) {
+            return r.faceRect.contains(p) ? .face : .head
+        }
+        if r.faceRect.contains(p) { return .face }
+        if p.y >= r.chinY { return .head }                 // head-level pieces that don't turn with it (ornaments)
+        // Below the chin, in proportion to the distance chin → feet (works for big-headed chibi models too).
+        let below = r.chinY - figure.minY
+        guard below > 0 else { return .chest }
+        let f = (r.chinY - p.y) / below                    // 0 at the chin, 1 at the feet
+        let side = abs(p.x - r.midX) > figure.width * 0.2
+        switch f {
+        case ..<0.33: return side ? .hand : .chest
+        case ..<0.58: return side ? .hand : .skirt
+        default: return .leg
+        }
+    }
+
     // MARK: Model info for the director
 
     var motionGroups: [(name: String, count: Int)] {

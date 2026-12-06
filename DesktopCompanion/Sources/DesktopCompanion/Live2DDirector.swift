@@ -22,6 +22,13 @@ final class Live2DDirector: CompanionRig {
     private let expressions: [String]
     private let neutralExpression: String?
     private var moodExpression: [Mood: String] = [:]
+    private var poseExpressions: [String] = []
+    private var effectExpressions: [String] = []
+
+    /// Procedural reaction: a parameter swinging with a decaying envelope (nod, head shake, tilt, bounce…).
+    private struct Wiggle { var param: String; var amplitude: Float; var frequency: Float; var duration: Float; var age: Float = 0; var oneSided = false }
+    private var wiggles: [Wiggle] = []
+    private var petEyes: Float = 0
 
     private var time: Float = 0
     private var talkRemaining: Float = 0
@@ -38,16 +45,24 @@ final class Live2DDirector: CompanionRig {
         groups = renderer.motionGroups
         actionGroups = groups.filter { !$0.name.lowercased().contains("idle") && $0.count > 0 }.map(\.name)
         expressions = renderer.expressionNames
-        neutralExpression = expressions.first { ["normal", "neutral", "default"].contains($0.lowercased()) }
+        // Names are matched without ".exp3.json" and in English, Chinese and Japanese.
+        func key(_ n: String) -> String { n.lowercased().replacingOccurrences(of: ".exp3.json", with: "").replacingOccurrences(of: ".exp3", with: "") }
+        neutralExpression = expressions.first { ["normal", "neutral", "default", "默认", "普通", "通常", "无表情", "無表情"].contains(key($0)) }
         let keywords: [Mood: [String]] = [
-            .happy: ["smile", "happy", "joy", "laugh", "glad"], .sad: ["sad", "cry", "tear"],
-            .angry: ["angry", "anger", "mad"], .surprised: ["surprise", "shock"],
-            .shy: ["blush", "shy", "embarrass"], .sleepy: ["sleep", "tired", "drowsy"],
-            .thinking: ["think", "doubt", "confus", "question"],
+            .happy: ["smile", "happy", "joy", "laugh", "glad", "笑", "开心", "高兴", "喜", "星星", "星", "爱心", "嬉", "笑顔"],
+            .sad: ["sad", "cry", "tear", "泪", "哭", "伤心", "悲", "涙", "泣"],
+            .angry: ["angry", "anger", "mad", "生气", "怒", "愤", "黑脸", "黑"],
+            .surprised: ["surprise", "shock", "惊", "吃惊", "驚", "汗"],
+            .shy: ["blush", "shy", "embarrass", "脸红", "害羞", "羞", "照れ", "赤面"],
+            .sleepy: ["sleep", "tired", "drowsy", "困", "眠", "睡"],
+            .thinking: ["think", "doubt", "confus", "question", "思考", "疑问", "问号", "困惑"],
         ]
         for (mood, words) in keywords {
-            if let e = expressions.first(where: { name in words.contains { name.lowercased().contains($0) } }) { moodExpression[mood] = e }
+            if let e = expressions.first(where: { name in words.contains { key(name).contains($0) } }) { moodExpression[mood] = e }
         }
+        // Pose toggles (e.g. 姿势1 = both hands clasped) act as gestures; glow/leaf/star overlays as little effects.
+        poseExpressions = expressions.filter { n in ["姿势", "姿勢", "pose", "ポーズ", "动作", "手势", "gesture"].contains { key(n).contains($0) } }
+        effectExpressions = expressions.filter { n in ["发光", "光", "叶", "glow", "leaf", "sparkle", "キラ"].contains { key(n).contains($0) } }
         rollFidget()
     }
 
@@ -94,6 +109,17 @@ final class Live2DDirector: CompanionRig {
 
         // Head/body offsets: sleepy tilt, walking waddle, falling flail.
         l2d_clear_offsets(m)
+        var extra: [String: Float] = [:]
+        wiggles = wiggles.compactMap { w in
+            var w = w
+            w.age += dt
+            guard w.age < w.duration else { return nil }
+            let env = sin(min(1, w.age / w.duration) * .pi)                  // ease in and out
+            let wave = w.oneSided ? abs(sin(w.age * w.frequency * 2 * .pi)) : sin(w.age * w.frequency * 2 * .pi)
+            extra[w.param, default: 0] += w.amplitude * env * (w.frequency == 0 ? 1 : wave)
+            return w
+        }
+        petEyes = max(0, petEyes - dt)
         let waddle = sin(time * 8)
         l2d_add_offset(m, "ParamAngleZ", sleepW * 12 + walkW * waddle * 5 + fallW * sin(time * 20) * 8)
         l2d_add_offset(m, "ParamAngleY", -sleepW * 15 + fallW * 20)
@@ -101,7 +127,12 @@ final class Live2DDirector: CompanionRig {
         l2d_add_offset(m, "ParamBodyAngleY", walkW * abs(waddle) * 4)
         l2d_add_offset(m, "ParamBodyAngleX", swayX * 10)            // leaning into / away from the motion
         l2d_add_offset(m, "ParamAngleX", swayX * 12)
-        l2d_add_offset(m, "ParamAngleY", swayY * 8)
+        l2d_add_offset(m, "ParamAngleY", swayY * 8 + (extra.removeValue(forKey: "ParamAngleY") ?? 0))
+        for (param, value) in extra {   // remaining reaction offsets (ParamAngleX/Z, ParamBodyAngle…)
+            let base: Float = param == "ParamAngleZ" ? sleepW * 12 + walkW * waddle * 5 + fallW * sin(time * 20) * 8 : 0
+            l2d_add_offset(m, param, base + value)
+        }
+        if petEyes > 0 && sleepW < 0.01 { l2d_set_eyes(m, 0.35, min(1, petEyes) * 0.8) }   // content, half-closed eyes
 
         // Look at the mouse pointer (awake only).
         if life != .sleeping, let host {
@@ -157,13 +188,50 @@ final class Live2DDirector: CompanionRig {
 
     func react(to part: BodyPart, intensity: Int) {
         guard life != .sleeping else { return }
-        let m = part.mood(intensity: intensity)
-        mood = m; expressionAge = 0; idleClock = 0
-        if let e = moodExpression[m] { l2d_set_expression(self.m, e) }
-        // Prefer a motion group named after the part (e.g. "TapHead"), else any tap/action motion.
-        let named = groups.first { $0.name.lowercased().contains(part.rawValue) && $0.count > 0 }
-        if let g = named { _ = l2d_start_motion(self.m, g.name, Int32.random(in: 0..<Int32(g.count)), 2) }
-        else if life == .awake { playAction() }
+        let md = part.mood(intensity: intensity)
+        mood = md; expressionAge = 0; idleClock = 0
+        // Every part gets a visible move, even on models without any motions.
+        switch (part, intensity >= 3) {
+        case (_, true):     wiggle("ParamAngleX", 14, 3.2, 0.9)                                   // annoyed head shake
+        case (.head, _):    wiggle("ParamAngleY", -10, 0, 0.7)                                    // little nod
+        case (.face, _):    wiggle("ParamAngleZ", -12, 0, 1.6); wiggle("ParamEyeBallX", 0.8, 0, 1.6)   // shy tilt, looks away
+        case (.chest, _):   wiggle("ParamBodyAngleY", -8, 0, 1.0); wiggle("ParamAngleY", 10, 0, 1.0)  // leans back
+        case (.hand, _):    wiggle("ParamBodyAngleZ", 6, 2.2, 1.2)                                // happy sway
+        case (.skirt, _):   wiggle("ParamAngleX", 10, 2.6, 0.8); wiggle("ParamBodyAngleZ", -5, 0, 0.8)
+        case (.leg, _):     wiggle("ParamBodyAngleY", 6, 2.5, 0.8, oneSided: true)               // startled hop
+        }
+        if part == .hand, intensity < 3, let pose = poseExpressions.randomElement() {
+            l2d_set_expression(m, pose)                                                            // a hand gesture
+        } else if let e = moodExpression[md] {
+            l2d_set_expression(m, e)
+        }
+        // A motion named after the part (e.g. "TapHead") if the model has one, else any tap/action motion.
+        if let g = groups.first(where: { $0.name.lowercased().contains(part.rawValue) && $0.count > 0 }) {
+            _ = l2d_start_motion(m, g.name, Int32.random(in: 0..<Int32(g.count)), 2)
+        } else if life == .awake && !actionGroups.isEmpty {
+            playAction()
+        }
+    }
+
+    func reactToPet() {
+        guard life != .sleeping else { return }
+        mood = .happy; expressionAge = 0; idleClock = 0
+        petEyes = 2.2
+        wiggle("ParamAngleZ", 8, 0, 2.2); wiggle("ParamAngleY", -6, 0, 2.2)
+        if let e = moodExpression[.shy] ?? moodExpression[.happy] { l2d_set_expression(m, e) }
+    }
+
+    func reactToRub() {
+        guard life != .sleeping else { return }
+        mood = .shy; expressionAge = 0; idleClock = 0
+        petEyes = 1.5
+        wiggle("ParamAngleX", 8, 3.5, 1.4); wiggle("ParamAngleZ", 5, 3.5, 1.4)
+        if let e = moodExpression[.happy] ?? moodExpression[.shy] { l2d_set_expression(m, e) }
+    }
+
+    private func wiggle(_ param: String, _ amplitude: Float, _ frequency: Float, _ duration: Float, oneSided: Bool = false) {
+        wiggles.removeAll { $0.param == param }
+        wiggles.append(Wiggle(param: param, amplitude: amplitude, frequency: frequency, duration: duration, oneSided: oneSided))
     }
 
     func poke() {
@@ -187,6 +255,11 @@ final class Live2DDirector: CompanionRig {
     }
 
     private func playAction() {
+        if actionGroups.isEmpty {   // no motions in this model: a gesture, an effect, or a little bounce
+            if let e = (poseExpressions + effectExpressions).randomElement(), Bool.random() { l2d_set_expression(m, e); expressionAge = 0; if mood == .idle { mood = .happy } }
+            else { wiggle("ParamBodyAngleZ", 5, 1.6, 1.4); wiggle("ParamAngleZ", -6, 0, 1.4) }
+            return
+        }
         guard let g = actionGroups.randomElement(), let count = groups.first(where: { $0.name == g })?.count, count > 0 else { return }
         _ = l2d_start_motion(m, g, Int32.random(in: 0..<Int32(count)), 2)
     }
