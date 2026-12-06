@@ -16,10 +16,23 @@ final class CompanionWindow: NSWindow {
     var onPet: (() -> Void)?
     var onRub: (() -> Void)?
     static let baseSize = NSSize(width: 420, height: 640)
-    /// Height scales with the setting; width never drops below what the speech bubble needs.
+    /// Transparent margins around the character's area, as fractions of it: hair and dress can swing out (being
+    /// carried, thrown, wind) without being clipped by the window edge. Clicks there still pass through.
+    static let sideMargin: CGFloat = 0.4, topMargin: CGFloat = 0.22
+
+    /// The character's own area (what the camera fits her into).
+    static func contentSize(forScale k: CGFloat) -> NSSize { NSSize(width: baseSize.width * k, height: baseSize.height * k) }
+
+    /// The whole window: content plus margins (never narrower than the speech bubble needs).
     static func size(forScale k: CGFloat) -> NSSize {
-        NSSize(width: max(baseSize.width * k, 340), height: baseSize.height * k)
+        let c = contentSize(forScale: k)
+        return NSSize(width: max(c.width * (1 + 2 * sideMargin), 340), height: c.height * (1 + topMargin))
     }
+
+    private var contentSize: NSSize { Self.contentSize(forScale: CGFloat(Settings.shared.scale)) }
+    /// Transparent margin on each side / on top, in points.
+    private var padSide: CGFloat { max(0, (frame.width - contentSize.width) / 2) }
+    private var padTop: CGFloat { max(0, frame.height - contentSize.height) }
     private var settingsObserver: NSObjectProtocol?
 
     /// Only becomes key while the bubble shows an input box, so normal use never steals focus.
@@ -32,7 +45,7 @@ final class CompanionWindow: NSWindow {
 
     init(kit: CharacterKit) {
         let size = Self.size(forScale: CGFloat(Settings.shared.scale))
-        let view = CharacterView(kit: kit, size: size)
+        let view = CharacterView(kit: kit, size: size, fitSize: Self.contentSize(forScale: CGFloat(Settings.shared.scale)))
         characterView = view
         super.init(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
         isOpaque = false
@@ -78,7 +91,7 @@ final class CompanionWindow: NSWindow {
     func setCharacter(_ kit: CharacterKit) {
         let old = characterView
         old.isPaused = true
-        let view = CharacterView(kit: kit, size: old.bounds.size)
+        let view = CharacterView(kit: kit, size: old.bounds.size, fitSize: contentSize)
         view.autoresizingMask = [.width, .height]
         contentView?.addSubview(view, positioned: .below, relativeTo: seatGuide)
         old.removeFromSuperview()
@@ -101,6 +114,7 @@ final class CompanionWindow: NSWindow {
         f.origin.x = f.midX - size.width / 2
         f.size = size
         if !bubble.isAsking { bubble.hide() }
+        characterView.renderer.framing.fitSize = contentSize
         setFrame(f, display: true)
         // While perched the perch keeps her seat on the window edge; clamping here would pull her off it.
         if !director.perched { clampToScreen(animated: false) }
@@ -181,7 +195,7 @@ final class CompanionWindow: NSWindow {
         v.dy -= v.dy * drag * dt
         let vis = visibleFrame
         var o = NSPoint(x: frame.origin.x + v.dx * dt, y: frame.origin.y + v.dy * dt)
-        let minX = vis.minX - 60, maxX = vis.maxX - frame.width + 60
+        let minX = vis.minX - 60 - padSide, maxX = vis.maxX - frame.width + 60 + padSide
         if o.x < minX { o.x = minX; v.dx = 0 } else if o.x > maxX { o.x = maxX; v.dx = 0 }
         if o.y + frame.height > vis.maxY + frame.height * 0.3 && v.dy > 0 { v.dy = 0 }   // don't fly off the top
         if o.y <= vis.minY {
@@ -219,7 +233,7 @@ final class CompanionWindow: NSWindow {
     /// Walks along the current row to a horizontal position (0 = left edge, 1 = right edge).
     func walk(toFraction f: CGFloat) {
         let v = visibleFrame
-        let minX = v.minX - 40, maxX = v.maxX - frame.width + 40
+        let minX = v.minX - 40 - padSide, maxX = v.maxX - frame.width + 40 + padSide
         setOrigin(clamped(NSPoint(x: minX + (maxX - minX) * f, y: frame.origin.y)), animated: true, walk: true)
     }
 
@@ -279,7 +293,7 @@ final class CompanionWindow: NSWindow {
     func say(_ text: String, mood: Mood) {
         director.setMood(mood)
         director.speak(characters: text.count)
-        bubble.show(text, in: contentView!)
+        bubble.show(text, in: contentView!, topInset: padTop + 8)
     }
 
     /// Shows a question with an input box; the window takes keyboard focus until answered.
@@ -290,7 +304,7 @@ final class CompanionWindow: NSWindow {
         ignoresMouseEvents = false
         NSApp.activate(ignoringOtherApps: true)
         makeKeyAndOrderFront(nil)
-        bubble.ask(question, choices: choices, placeholder: placeholder, in: contentView!, completion: completion)
+        bubble.ask(question, choices: choices, placeholder: placeholder, in: contentView!, topInset: padTop + 8, completion: completion)
     }
 
     func endAsk() {
@@ -318,7 +332,7 @@ final class CompanionWindow: NSWindow {
         }
         NSApp.activate(ignoringOtherApps: true)
         makeKeyAndOrderFront(nil)
-        bubble.openChat(prompt, in: contentView!)
+        bubble.openChat(prompt, in: contentView!, topInset: padTop + 8)
     }
 
     func endChat() { bubble.endChat() }
@@ -349,8 +363,8 @@ final class CompanionWindow: NSWindow {
         let v = visibleFrame
         // Allow the transparent margins to hang off-screen so the character itself can reach the edges.
         let m: CGFloat = director.life == .awake ? 60 : 0   // wide bed/sofa poses must stay fully on screen
-        let x = min(max(origin.x, v.minX - m), v.maxX - frame.width + m)
-        let y = min(max(origin.y, v.minY - 8), v.maxY - frame.height)
+        let x = min(max(origin.x, v.minX - m - padSide), v.maxX - frame.width + m + padSide)
+        let y = min(max(origin.y, v.minY - 8), v.maxY - frame.height + padTop)
         return NSPoint(x: x, y: y)
     }
 
@@ -360,11 +374,11 @@ final class CompanionWindow: NSWindow {
         let v = visibleFrame
         let origin: NSPoint
         switch anchor {
-        case .bottom_right: origin = NSPoint(x: v.maxX - frame.width + 40, y: v.minY)
-        case .bottom_left:  origin = NSPoint(x: v.minX - 40, y: v.minY)
-        case .top_right:    origin = NSPoint(x: v.maxX - frame.width + 40, y: v.maxY - frame.height)
-        case .top_left:     origin = NSPoint(x: v.minX - 40, y: v.maxY - frame.height)
-        case .center:       origin = NSPoint(x: v.midX - frame.width / 2, y: v.midY - frame.height / 2)
+        case .bottom_right: origin = NSPoint(x: v.maxX - frame.width + 40 + padSide, y: v.minY)
+        case .bottom_left:  origin = NSPoint(x: v.minX - 40 - padSide, y: v.minY)
+        case .top_right:    origin = NSPoint(x: v.maxX - frame.width + 40 + padSide, y: v.maxY - frame.height + padTop)
+        case .top_left:     origin = NSPoint(x: v.minX - 40 - padSide, y: v.maxY - frame.height + padTop)
+        case .center:       origin = NSPoint(x: v.midX - frame.width / 2, y: v.midY - contentSize.height / 2)
         }
         setOrigin(clamped(origin), animated: animated, walk: animated)
     }
@@ -372,7 +386,7 @@ final class CompanionWindow: NSWindow {
     /// Explicit coordinates are measured from the top-left of the visible area.
     func move(toX x: CGFloat, y: CGFloat, animated: Bool = true) {
         let v = visibleFrame
-        setOrigin(clamped(NSPoint(x: v.minX + x, y: v.maxY - y - frame.height)), animated: animated, walk: animated)
+        setOrigin(clamped(NSPoint(x: v.minX + x - padSide, y: v.maxY - y - frame.height + padTop)), animated: animated, walk: animated)
     }
 
     private func setOrigin(_ origin: NSPoint, animated: Bool, walk: Bool, completion: (() -> Void)? = nil) {

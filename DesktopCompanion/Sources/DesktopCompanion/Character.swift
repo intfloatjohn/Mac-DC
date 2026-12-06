@@ -129,6 +129,11 @@ final class FramingCamera {
     var target: CGRect { targetRect }
     let topFraction: CGFloat = 0.2
     let bottomMargin: CGFloat = 0.02
+    /// Area the character is fitted into. The view can be larger (transparent margins so swinging hair and dress
+    /// aren't clipped); the character stays centred horizontally and stands at the bottom. Zero = the whole view.
+    var fitSize: CGSize = .zero
+    private var fitArea: CGSize { fitSize.width > 0 ? fitSize : viewSize }
+    private var bottomPoints: CGFloat { fitArea.height * bottomMargin }
 
     func frame(_ rect: CGRect, viewSize: CGSize) {
         self.viewSize = viewSize
@@ -152,27 +157,28 @@ final class FramingCamera {
 
     private func fit() {
         guard frameRect.width > 0, viewSize.width > 0 else { return }
-        let s = min(viewSize.width * 0.96 / frameRect.width, viewSize.height * (0.96 - topFraction) / frameRect.height)
+        let area = fitArea
+        let s = min(area.width * 0.96 / frameRect.width, area.height * (0.96 - topFraction) / frameRect.height)
         camera = (Float(frameRect.midX), Float(frameRect.minY), Float(s))
     }
 
     /// Vertex-shader transform (scale.xy, offset.xy) from model space to clip space for a view of `viewSize` points.
     func uniforms(viewSize: CGSize) -> [Float] {
         let w = Float(viewSize.width), h = Float(viewSize.height), s = camera.scale
-        return [2 * s / w, 2 * s / h, -2 * s * camera.centerX / w, -1 - 2 * s * camera.bottomY / h + Float(bottomMargin) * 2]
+        return [2 * s / w, 2 * s / h, -2 * s * camera.centerX / w, -1 - 2 * s * camera.bottomY / h + 2 * Float(bottomPoints) / h]
     }
 
     func modelPoint(view p: CGPoint, viewSize: CGSize) -> CGPoint {
         let s = CGFloat(camera.scale)
         guard s > 0 else { return .zero }
         return CGPoint(x: (p.x - viewSize.width / 2) / s + CGFloat(camera.centerX),
-                       y: (p.y - viewSize.height * bottomMargin) / s + CGFloat(camera.bottomY))
+                       y: (p.y - bottomPoints) / s + CGFloat(camera.bottomY))
     }
 
     func viewPoint(model p: CGPoint, viewSize: CGSize) -> CGPoint {
         let s = CGFloat(camera.scale)
         return CGPoint(x: (p.x - CGFloat(camera.centerX)) * s + viewSize.width / 2,
-                       y: (p.y - CGFloat(camera.bottomY)) * s + viewSize.height * bottomMargin)
+                       y: (p.y - CGFloat(camera.bottomY)) * s + bottomPoints)
     }
 }
 

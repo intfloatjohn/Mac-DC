@@ -11,7 +11,7 @@ final class CharacterView: MTKView, MTKViewDelegate, CharacterHost {
     private var dragOffset: NSPoint = .zero
     private var dragged = false
 
-    init(kit: CharacterKit, size: NSSize) {
+    init(kit: CharacterKit, size: NSSize, fitSize: NSSize) {
         let r = kit.renderer
         renderer = r
         director = kit.rig
@@ -24,6 +24,7 @@ final class CharacterView: MTKView, MTKViewDelegate, CharacterHost {
         (layer as? CAMetalLayer)?.isOpaque = false
         r.preloadTextures()
         for _ in 0..<30 { r.update(1.0 / 30) }       // settle physics, then frame the camera on the idle pose
+        r.framing.fitSize = fitSize
         r.frameCamera(viewSize: size)
         director.attach(renderer: r, host: self)
     }
