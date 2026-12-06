@@ -238,6 +238,24 @@ enum CharacterCatalog {
         return nil
     }
 
+    /// The folder holding an imported model (Assets/Spine/<Name> or Assets/Live2D/<Name>); nil for Lilith or anything
+    /// outside Assets.
+    static func modelFolder(for id: String) -> URL? {
+        guard id != lilith else { return nil }
+        let path: String
+        if id.hasPrefix("live2d:") { path = String(id.dropFirst(7)) } else if id.hasPrefix("spine:") { path = String(id.dropFirst(6)) } else { return nil }
+        let folder = URL(fileURLWithPath: path).deletingLastPathComponent().standardizedFileURL
+        let root = Assets.root.standardizedFileURL.path
+        guard folder.path.hasPrefix(root + "/"), folder.deletingLastPathComponent().deletingLastPathComponent().path == root else { return nil }
+        return folder
+    }
+
+    /// Moves an imported or downloaded model to the Trash.
+    static func removeModel(_ id: String) throws {
+        guard let folder = modelFolder(for: id) else { throw LoadError(description: "This character can't be removed here.") }
+        try FileManager.default.trashItem(at: folder, resultingItemURL: nil)
+    }
+
     /// Copies a model into Assets so it is listed from now on, and returns its character id.
     /// Accepts a Live2D .model3.json (its whole folder is copied) or a Spine .skel/.json (with its .atlas and images).
     static func importModel(from file: URL) throws -> String {

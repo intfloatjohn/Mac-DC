@@ -57,7 +57,7 @@ Pick the character in **Settings → Appearance → Character**. Switching is li
 | **Spine 4.2** (`.skel` / `.json` + `.atlas` + images) | **Import Model…** or `DesktopCompanion --import model.skel` | Animations are chosen by the words in their names: `idle` (front-facing preferred; no idle → setup pose; `fly`/`float` loops count as idle), `walk`/`trot`/`run` (uses `…-left`/`…-right` variants when present, otherwise mirrors), `talk`, mood words (`happy`, `laugh`, `wave`, `sad`, `cry`, `angry`, `surprise`, `jump`, `blush`, `think`…), `sleep`, `sit`, `blink`; death/hit animations are never used; the rest become idle fidgets. Skins: a `full…` preset if present, otherwise one skin per category for customization rigs (`eyes/…`, `hair/…`, `clothes/…`). Regular and premultiplied atlases both work. Tested with the official Spine examples (spineboy, celestial-circus, chibi-stickers, goblins, mix-and-match, hero, raptor, alien, owl, dragon, sack, stretchyman). |
 | **Lilith** (Spine) | Place `Lilith.skel`, `Lilith.atlas`, `Lilith*.png` in `Assets/Spine/` | The original character this app was built around. Her art comes from a commercial game and is **not** included. She has the full behaviour set: sleeping in bed, resting on a sofa, sitting on windows, 146 animations. |
 
-Imported models are copied into `Assets/Spine/<Name>/` or `Assets/Live2D/<Name>/`.
+Imported models are copied into `Assets/Spine/<Name>/` or `Assets/Live2D/<Name>/`. To remove one, pick it in Settings → Appearance and press **Remove…** (its folder goes to the Trash). The app bundle's own models are copied to Application Support only once, so removed ones stay removed.
 
 ### Live2D setup
 

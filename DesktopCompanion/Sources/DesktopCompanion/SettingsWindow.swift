@@ -187,12 +187,17 @@ final class SettingsWindow: NSWindow, NSTextFieldDelegate {
         let entries = CharacterCatalog.available()
         for e in entries { popup.addItem(withTitle: e.name); popup.lastItem?.representedObject = e.id }
         if let i = entries.firstIndex(where: { $0.id == Settings.shared.character }) { popup.selectItem(at: i) }
-        bind(popup) { c in
-            if let id = (c as! NSPopUpButton).selectedItem?.representedObject as? String, id != Settings.shared.character {
-                Settings.shared.character = id
-            }
+        let remove = button("Remove…") { [weak self] in
+            guard let self, let id = popup.selectedItem?.representedObject as? String else { return }
+            self.confirmRemove(id: id, name: popup.titleOfSelectedItem ?? "this character")
         }
-        var views: [NSView] = [popup, button("Import Model…") { [weak self] in self?.actions.importModel() }]
+        remove.isEnabled = CharacterCatalog.modelFolder(for: Settings.shared.character) != nil
+        bind(popup) { [weak remove] c in
+            let id = (c as! NSPopUpButton).selectedItem?.representedObject as? String ?? ""
+            remove?.isEnabled = CharacterCatalog.modelFolder(for: id) != nil
+            if !id.isEmpty, id != Settings.shared.character { Settings.shared.character = id }
+        }
+        var views: [NSView] = [popup, button("Import Model…") { [weak self] in self?.actions.importModel() }, remove]
         if !CharacterCatalog.live2DAvailable { views.append(button("Download Live2D…") { [weak self] in self?.actions.downloadLive2D() }) }
         let st = NSStackView(views: views)
         st.spacing = 8
@@ -423,6 +428,27 @@ final class SettingsWindow: NSWindow, NSTextFieldDelegate {
 
     func controlTextDidEndEditing(_ obj: Notification) {
         if let f = obj.object as? NSTextField, f === ignoredField { Settings.shared.ignoredApps = f.stringValue }
+    }
+
+    private func confirmRemove(id: String, name: String) {
+        let a = NSAlert()
+        a.messageText = "Move \(name) to the Trash?"
+        a.informativeText = "The model's folder is moved to the Trash (you can put it back from there). Lilith can't be removed here."
+        a.addButton(withTitle: "Move to Trash")
+        a.addButton(withTitle: "Cancel")
+        a.beginSheetModal(for: self) { [weak self] r in
+            guard r == .alertFirstButtonReturn else { return }
+            do {
+                if Settings.shared.character == id {           // switch away first
+                    let next = CharacterCatalog.available().first { $0.id != id }?.id ?? CharacterCatalog.lilith
+                    Settings.shared.character = next
+                }
+                try CharacterCatalog.removeModel(id)
+                self?.refresh()
+            } catch {
+                let e = NSAlert(); e.messageText = "Couldn't remove it"; e.informativeText = "\(error)"; e.runModal()
+            }
+        }
     }
 
     private func confirmReset() {

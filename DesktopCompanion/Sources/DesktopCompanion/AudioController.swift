@@ -18,6 +18,14 @@ enum Assets {
             // The bundle's Resources/Assets are read-only seeds; imports and downloads go to Application Support.
             let user = supportDirectory.appendingPathComponent("Assets")
             try? fm.createDirectory(at: user, withIntermediateDirectories: true)
+            // Each bundled item is copied in once; the list of copied items is remembered, so a model the user
+            // removed is not brought back on the next launch.
+            let marker = user.appendingPathComponent(".seeded")
+            var seeded = Set(((try? String(contentsOf: marker, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init))
+            let firstRunWithMarker = !fm.fileExists(atPath: marker.path)
+            let existingInstall = firstRunWithMarker && ["Spine", "Live2D"].contains {
+                !(((try? fm.contentsOfDirectory(atPath: user.appendingPathComponent($0).path)) ?? []).filter { !$0.hasPrefix(".") }.isEmpty)
+            }
             if let seed = Bundle.main.resourceURL?.appendingPathComponent("Assets"),
                let kinds = try? fm.contentsOfDirectory(atPath: seed.path) {
                 for kind in kinds {
@@ -25,11 +33,17 @@ enum Assets {
                     var isDir: ObjCBool = false
                     guard fm.fileExists(atPath: src.path, isDirectory: &isDir), isDir.boolValue else { continue }
                     try? fm.createDirectory(at: dst, withIntermediateDirectories: true)
-                    for item in (try? fm.contentsOfDirectory(atPath: src.path)) ?? [] where !fm.fileExists(atPath: dst.appendingPathComponent(item).path) {
+                    for item in (try? fm.contentsOfDirectory(atPath: src.path)) ?? [] where !item.hasPrefix(".") {
+                        let key = "\(kind)/\(item)"
+                        guard !seeded.contains(key) else { continue }
+                        seeded.insert(key)
+                        // Upgrading an install from before this list existed: assume everything was copied already.
+                        if existingInstall || fm.fileExists(atPath: dst.appendingPathComponent(item).path) { continue }
                         try? fm.copyItem(at: src.appendingPathComponent(item), to: dst.appendingPathComponent(item))
                     }
                 }
             }
+            try? seeded.sorted().joined(separator: "\n").write(to: marker, atomically: true, encoding: .utf8)
             return user
         }
         var candidates = [URL(fileURLWithPath: fm.currentDirectoryPath).appendingPathComponent("Assets")]

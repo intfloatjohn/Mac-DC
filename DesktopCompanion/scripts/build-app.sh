@@ -27,7 +27,7 @@ echo "Bundling assets…"
 mkdir -p "$APP/Contents/Resources/Assets"
 for kind in Spine Live2D Music; do
   mkdir -p "$APP/Contents/Resources/Assets/$kind"
-  find "Assets/$kind" -mindepth 1 -maxdepth 1 ! -name README.md -exec cp -R {} "$APP/Contents/Resources/Assets/$kind/" \;
+  find "Assets/$kind" -mindepth 1 -maxdepth 1 ! -name README.md ! -name ".*" -exec cp -R {} "$APP/Contents/Resources/Assets/$kind/" \;
 done
 
 cat > "$APP/Contents/Info.plist" <<PLIST
