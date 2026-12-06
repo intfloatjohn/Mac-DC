@@ -58,10 +58,20 @@ final class Routines {
     /// Re-applies the current life state instantly (after the character was swapped).
     func reapplyLife() { first = true; tick() }
 
-    func setManual(_ l: Life) {
+    /// `minutes`: hold the state that long, then follow the schedule again (nil = until the schedule changes).
+    /// `quiet`: no automatic "good night" line or wake-up greeting (the agent chose this and speaks for itself).
+    func setManual(_ l: Life, for minutes: Double? = nil, quiet: Bool = false) {
         manual = l
+        manualUntil = minutes.map { Date().addingTimeInterval($0 * 60) }
+        quietChange = quiet
         tick()
+        quietChange = false
     }
+    private var manualUntil: Date?
+    private var quietChange = false
+
+    /// When a manual state set for a while ends (nil if none).
+    var manualEnds: Date? { manual == nil ? nil : manualUntil }
 
     func checkInNow() {
         lastLoop = Date()
@@ -89,7 +99,8 @@ final class Routines {
 
         // 1. life state
         let scheduled = Schedule.scheduledLife(s, at: now)
-        if scheduled != scheduledPrevious { scheduledPrevious = scheduled; manual = nil; interactionWoke = false }
+        if scheduled != scheduledPrevious { scheduledPrevious = scheduled; manual = nil; manualUntil = nil; interactionWoke = false }
+        if let until = manualUntil, now >= until { manual = nil; manualUntil = nil; interactionWoke = false }
         if interactionWoke, manual == .awake, scheduled == .sleeping, now.timeIntervalSince(lastInteraction) > resleepAfter,
            !agent.isBusy, !window.isAsking, !window.isChatting {
             interactionWoke = false
@@ -139,7 +150,10 @@ final class Routines {
             life = old
             return
         }
-        if new == .sleeping {
+        if new == .sleeping && quietChange {
+            window.director.setLife(.sleeping)
+            window.clampToScreen(animated: true)
+        } else if new == .sleeping {
             window.say("Getting sleepy… good night.", mood: .sleepy)
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { [weak self] in
                 guard let self, self.life == .sleeping else { return }
@@ -149,7 +163,7 @@ final class Routines {
         } else {
             window.director.setLife(new)
             window.clampToScreen(animated: true)
-            if old == .sleeping && new == .awake {
+            if old == .sleeping && new == .awake && !quietChange {
                 lastLoop = Date()
                 Task { await agent.send("[You just woke up. Greet the user briefly if it feels natural, taking the time of day into account; otherwise reply with exactly NOOP.]",
                                         silentOnError: true, dropIfNoop: true) }
@@ -203,9 +217,11 @@ final class Routines {
         var lines: [String] = ["Your name is \(characterName); you appear on screen as that character."]
         switch life {
         case .awake: lines.append("Your state: awake.")
-        case .resting: lines.append("Your state: resting on the sofa (quiet; you can still chat).")
+        case .resting: lines.append("Your state: resting (quiet; you can still chat).")
         case .sleeping: lines.append("Your state: sleeping (the user just woke you).")
         }
+        if let ends = manualEnds { lines.append("You chose this state until \(Schedule.format(Schedule.minutesNow(ends))); then your schedule applies again.") }
+        lines.append("Change your state with `set_state` (awake / resting / sleeping) when the user asks or it fits; `leave` walks you off the screen.")
         var sched: [String] = []
         if s.sleepEnabled { sched.append("sleep \(Schedule.format(s.sleepStart))–\(Schedule.format(s.sleepEnd))") }
         if s.restEnabled { sched.append("rest \(Schedule.format(s.restStart))–\(Schedule.format(s.restEnd))") }

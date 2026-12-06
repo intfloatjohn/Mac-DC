@@ -350,8 +350,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
 
     /// Says goodbye and walks off the nearer side of the screen (fades out if asleep, resting or on a window).
     /// While away nothing runs: no rendering, wandering, perching, window reactions or check-ins.
-    private func sendAway() {
+    private var awayGeneration = 0
+
+    /// `goodbye`: say one of the built-in goodbye lines first (the agent says its own).
+    private func sendAway(goodbye: Bool = true) {
         guard !routines.away, !window.isTravelling else { return }
+        awayGeneration += 1
         if askContinuation != nil { resolveAsk(nil, fromChat: false) }
         if window.isChatting { window.endChat() }
         let perched = routines.perch.isActive
@@ -367,7 +371,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
                 if !self.onReturn.isEmpty { self.callBack(greet: false) }
             }
         }
-        if awake {
+        if awake && goodbye {
             let line = ReactionLines.goodbye.randomElement()!
             window.say(line, mood: .happy)
             chat.append(.companion, line)
@@ -453,11 +457,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
     func say(_ text: String, mood: Mood) {
         chat.append(.companion, text)
         // Away: only answers to the user and reminders bring her back; anything else just goes into the chat history.
-        if routines.away && !agent.turnSummons { return }
+        // (Nor does anything she says right after leaving by herself.)
+        if routines.away && (!agent.turnSummons || agent.turnActions.contains("leave")) { return }
         // Something to say while she is away (a reminder, a chat reply): she comes back to say it.
         callBack(greet: false) { [weak self] in
             guard let self else { return }
-            if self.routines.life == .sleeping { self.routines.setManual(.awake) }
+            // Talking wakes her, unless she went to sleep herself in this turn ("good night~").
+            if self.routines.life == .sleeping && !self.agent.turnActions.contains("sleep") { self.routines.setManual(.awake) }
             self.window.say(text, mood: mood)
         }
     }
@@ -519,6 +525,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CompanionActions {
         Persona.name(in: Persona.load(for: Settings.shared.character)) ?? kit.name
     }
     func activeWindowDescription() -> String { routines.activeWindowDescription() }
+
+    func setState(_ state: String, minutes: Double?) -> String {
+        let names: [String: Life] = ["awake": .awake, "wake": .awake, "stand": .awake, "resting": .resting, "rest": .resting,
+                                     "sofa": .resting, "sleeping": .sleeping, "sleep": .sleeping, "bed": .sleeping]
+        guard let life = names[state.lowercased().trimmingCharacters(in: .whitespaces)] else {
+            return "Unknown state \"\(state)\". Use awake, resting or sleeping."
+        }
+        if routines.away { return "You are away (off the screen); the state can be changed when you are back." }
+        let m = minutes.flatMap { $0 > 0 ? min($0, 24 * 60) : nil }
+        if life == routines.life && m == nil { return "You are already \(state)." }
+        routines.setManual(life, for: m, quiet: true)
+        let lilith = Settings.shared.character == CharacterCatalog.lilith
+        let place = life == .resting ? (lilith ? " on your sofa" : "") : life == .sleeping ? (lilith ? " in bed" : "") : ""
+        let until = m.map { " for \(Int($0.rounded())) minutes, then your schedule applies again" } ?? " until your daily schedule changes (or the user wakes you)"
+        return "Now \(life == .awake ? "awake" : life == .resting ? "resting" : "sleeping")\(place)\(until)."
+    }
+
+    func leave(returnAfter minutes: Double?) -> String {
+        if routines.away { return "You are already away." }
+        sendAway(goodbye: false)
+        guard let m = minutes, m > 0 else { return "You walked off the screen. The user can call you back." }
+        let gen = awayGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + min(m, 24 * 60) * 60) { [weak self] in
+            guard let self, self.routines.away, self.awayGeneration == gen else { return }
+            self.callBack(greet: true)
+        }
+        return "You walked off the screen and will come back in \(Int(m.rounded())) minutes (or sooner if the user calls you)."
+    }
 
     func agentBusy(_ busy: Bool) {
         let d = window.director

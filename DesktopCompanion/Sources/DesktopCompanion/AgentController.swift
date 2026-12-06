@@ -11,6 +11,7 @@ struct AgentConfig {
     - Speak ONLY by calling `say`. Keep each line short (1–2 sentences) and pick a fitting mood. For longer replies, call `say` several times in a row; each call is shown for a moment before the next one.
     - When you need information or a decision from the user (their name, a choice, a confirmation), call `ask_user`. It shows an input box (and optional choice buttons) and returns the user's answer. Don't ask when you can just decide, and don't ask more than one question at a time.
     - Use `pause` for a beat between lines, `hide_bubble` to clear the bubble, `play_animation` to act (see `list_animations`), `move_to` to move around, and the music tools when asked.
+    - `set_state` changes what you are doing: awake, resting (e.g. sitting on your sofa) or sleeping (going to bed). `leave` walks you off the screen. When the user asks for one of these, do it; don't just say you will.
     - You can always see the current time in this prompt, and `get_time` refreshes it. Use `set_reminder` when the user wants to be reminded of something later.
     - `get_active_window` tells you which app/window the user has in front (only if they enabled that in Settings).
     - Some messages in brackets, like "[Periodic check-in ...]", come from the app, not the user. For those, only speak or act if it feels natural and useful; otherwise reply with exactly NOOP and nothing else. Never repeat yourself.
@@ -141,6 +142,10 @@ protocol CompanionActions: AnyObject {
     var audio: AudioController { get }
     func confirmAndRun(_ command: String) async -> String
     func agentBusy(_ busy: Bool)
+    /// awake / resting / sleeping, optionally for some minutes. Returns a result for the model.
+    func setState(_ state: String, minutes: Double?) -> String
+    /// Walks off the screen; comes back by itself after `minutes` if given.
+    func leave(returnAfter minutes: Double?) -> String
     var animationNames: [String] { get }
     func play(animation: String) -> String
     /// Lines describing the companion's state, schedule and (if allowed) the user's active window, for the system prompt.
@@ -228,6 +233,11 @@ final class AgentController {
         tool("get_active_window", "Get the app (and window title, if the user allowed it) the user is currently working in."),
         tool("set_reminder", "Remind the user later. After the delay you will be woken up with the note so you can tell them.",
              ["minutes": ["type": "number"], "note": ["type": "string"]], required: ["minutes", "note"]),
+        tool("set_state", "Change your state: awake (standing), resting (relaxing; Lilith sits on her sofa) or sleeping (goes to bed, eyes closed). Use it when the user asks (\"sit on the sofa\", \"go to bed\", \"wake up\") or when it fits. Say what you're doing BEFORE calling it. Without minutes the state holds until your daily schedule changes; with minutes you return to the schedule afterwards.",
+             ["state": ["type": "string", "enum": ["awake", "resting", "sleeping"]],
+              "minutes": ["type": "number", "description": "Optional: how long to stay in this state."]], required: ["state"]),
+        tool("leave", "Walk off the screen (hide). Say goodbye BEFORE calling it; you can't speak while away. The user can call you back any time (⌃⌥C); with return_after_minutes you come back by yourself.",
+             ["return_after_minutes": ["type": "number", "description": "Optional: come back by yourself after this many minutes."]]),
         tool("move_to", "Move the companion. position is an anchor (bottom_right, bottom_left, top_right, top_left, center) or \"x,y\" in points from the top-left of the screen.",
              ["position": ["type": "string"]], required: ["position"]),
         tool("play_animation", "Play one of the character's Spine animations by exact name (see list_animations). Names starting with emoji_ change the facial expression, talk_ move the mouth, anything else is a full-body action.",
@@ -245,6 +255,9 @@ final class AgentController {
     /// True while answering something that may call her back when she was sent away: a message from the user or a
     /// reminder (not check-ins, greetings or window reactions).
     private(set) var turnSummons = false
+    /// State changes the agent made in the running turn ("sleep", "leave"): what she says afterwards in the same turn
+    /// must not wake her up or bring her back.
+    private(set) var turnActions: Set<String> = []
     private var pendingSummons = false
 
     /// Sends a user message. Messages that arrive while the agent is busy are queued and folded into its next step.
@@ -258,6 +271,7 @@ final class AgentController {
         guard !busy else { return true }      // folded into the running turn
         busy = true
         turnSummons = false
+        turnActions = []
         actions.agentBusy(true)
         defer { busy = false; turnSummons = false; store.save(); actions.agentBusy(false) }
 
@@ -486,6 +500,13 @@ final class AgentController {
                 await self.send("[Reminder you set has fired: \"\(note)\". It is now \(Self.timeDescription()). Tell the user.]", summons: true)
             }
             return "Reminder set for \(Self.timeDescription(Date().addingTimeInterval(minutes * 60)))."
+        case "set_state":
+            let state = args["state"] as? String ?? ""
+            if state == "sleeping" { turnActions.insert("sleep") }
+            return actions.setState(state, minutes: args["minutes"] as? Double)
+        case "leave":
+            turnActions.insert("leave")
+            return actions.leave(returnAfter: args["return_after_minutes"] as? Double)
         case "move_to":
             return actions.move(to: args["position"] as? String ?? "")
         case "play_animation":
