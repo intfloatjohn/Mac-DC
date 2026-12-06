@@ -118,8 +118,22 @@ if let i = CommandLine.arguments.firstIndex(of: "--snapshot-character") {
     do {
         let kit = try CharacterCatalog.make(a[i + 2], device: dev)
         let secs = a.count > i + 3 ? Float(a[i + 3]) ?? 1 : 1
+        // Optional 4th argument: an animation/expression to play, or comma-separated test actions:
+        // sit, speak, sleep, rest, dusk (daylight tint), look (eyes toward a point far to the upper left)
+        final class LookHost: CharacterHost { func screenPoint(model: CGPoint) -> CGPoint { CGPoint(x: NSEvent.mouseLocation.x + 600, y: NSEvent.mouseLocation.y - 400) } }
+        let lookHost = LookHost()
         if a.count > i + 4 {
-            if a[i + 4] == "sit" { kit.rig.sit() } else { print("play:", kit.rig.play(a[i + 4])) }
+            for action in a[i + 4].split(separator: ",").map(String.init) {
+                switch action {
+                case "sit": kit.rig.sit()
+                case "speak": kit.rig.speak(characters: 200)
+                case "sleep": kit.rig.setLife(.sleeping, instant: true)
+                case "rest": kit.rig.setLife(.resting, instant: true)
+                case "dusk": kit.rig.tint = Daylight.tint(minutes: 18 * 60 + 30, sunrise: 390, sunset: 1110, strength: 1)
+                case "look": kit.rig.attach(renderer: kit.renderer, host: lookHost)
+                default: print("play:", kit.rig.play(action))
+                }
+            }
         }
         var t: Float = 0
         while t < secs { kit.rig.tick(1.0 / 60); kit.renderer.update(1.0 / 60); t += 1.0 / 60 }

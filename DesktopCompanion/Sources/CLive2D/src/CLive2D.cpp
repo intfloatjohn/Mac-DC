@@ -204,7 +204,7 @@ struct L2DModel : public CubismUserModel {
 
         if (_breath) _breath->UpdateParameters(_model, dt);
         if (_physics) _physics->Evaluate(_model, dt);
-        if (lip > 0) for (csmUint32 i = 0; i < lipSyncIds.GetSize(); i++) _model->AddParameterValue(lipSyncIds[i], lip, 0.8f);
+        if (lip > 0) for (csmUint32 i = 0; i < lipSyncIds.GetSize(); i++) _model->AddParameterValue(lipSyncIds[i], lip, 1.0f);
         if (_pose) _pose->UpdateParameters(_model, dt);
 
         if (eyeWeight > 0) for (csmUint32 i = 0; i < eyeBlinkIds.GetSize(); i++) _model->SetParameterValue(eyeBlinkIds[i], eyeOpen, eyeWeight);

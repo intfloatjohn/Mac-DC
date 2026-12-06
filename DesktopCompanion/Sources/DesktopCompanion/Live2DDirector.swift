@@ -84,7 +84,7 @@ final class Live2DDirector: CompanionRig {
             talkRemaining -= dt
             lip = abs(sin(time * 9.5)) * (0.55 + 0.45 * sin(time * 2.7 + 1)) + 0.1
         }
-        l2d_set_lipsync(m, max(0, min(1, lip)))
+        l2d_set_lipsync(m, max(0, min(1, lip * 1.5)))
 
         // Eyes: closed asleep, heavy while resting, wide while falling.
         if sleepW > 0.01 { l2d_set_eyes(m, 0, sleepW) }
