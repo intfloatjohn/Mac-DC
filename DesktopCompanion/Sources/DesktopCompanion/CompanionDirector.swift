@@ -337,24 +337,11 @@ final class CompanionDirector: CompanionRig {
         mood = .surprised; expressionAge = 0
     }
 
-    // MARK: Walking (window moves while the in-place walk cycle plays)
+    // MARK: Moving
+    // Lilith's left/right "walk" animations belong to her walk-off-and-hide routine, so she doesn't walk to get
+    // around: the window fades her out and back in at the new spot instead (see CompanionWindow.teleport).
 
-    func startWalk(toLeft: Bool) {
-        guard life == .awake else { return }
-        isWalking = true
-        character.set(toLeft ? "left_casual_walk" : "right_casual_walk", track: 0, loop: true, mix: 0.25)
-    }
-
-    func endWalk(toLeft: Bool) {
-        guard isWalking else { return }
-        isWalking = false
-        let end = toLeft ? "left_casual_walkend" : "right_casual_walkend"
-        if character.hasAnimation(end) {
-            character.set(end, track: 0, loop: false, mix: 0.2)
-            character.queue(idleName, track: 0, loop: true)
-        } else {
-            character.set(idleName, track: 0, loop: true, mix: 0.3)
-        }
-        idleClock = 0
-    }
+    var walksWhenMoving: Bool { false }
+    func startWalk(toLeft: Bool) {}
+    func endWalk(toLeft: Bool) {}
 }

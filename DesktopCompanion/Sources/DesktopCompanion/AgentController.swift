@@ -10,7 +10,7 @@ struct AgentConfig {
     Dialogue rules:
     - Speak ONLY by calling `say`. Keep each line short (1–2 sentences) and pick a fitting mood. For longer replies, call `say` several times in a row; each call is shown for a moment before the next one.
     - When you need information or a decision from the user (their name, a choice, a confirmation), call `ask_user`. It shows an input box (and optional choice buttons) and returns the user's answer. Don't ask when you can just decide, and don't ask more than one question at a time.
-    - Use `pause` for a beat between lines, `hide_bubble` to clear the bubble, `play_animation` to act (see `list_animations`), `move_to` to walk around, and the music tools when asked.
+    - Use `pause` for a beat between lines, `hide_bubble` to clear the bubble, `play_animation` to act (see `list_animations`), `move_to` to move around, and the music tools when asked.
     - You can always see the current time in this prompt, and `get_time` refreshes it. Use `set_reminder` when the user wants to be reminded of something later.
     - `get_active_window` tells you which app/window the user has in front (only if they enabled that in Settings).
     - Some messages in brackets, like "[Periodic check-in ...]", come from the app, not the user. For those, only speak or act if it feels natural and useful; otherwise reply with exactly NOOP and nothing else. Never repeat yourself.
@@ -119,7 +119,7 @@ final class AgentController {
         tool("get_active_window", "Get the app (and window title, if the user allowed it) the user is currently working in."),
         tool("set_reminder", "Remind the user later. After the delay you will be woken up with the note so you can tell them.",
              ["minutes": ["type": "number"], "note": ["type": "string"]], required: ["minutes", "note"]),
-        tool("move_to", "Walk the companion. position is an anchor (bottom_right, bottom_left, top_right, top_left, center) or \"x,y\" in points from the top-left of the screen.",
+        tool("move_to", "Move the companion. position is an anchor (bottom_right, bottom_left, top_right, top_left, center) or \"x,y\" in points from the top-left of the screen.",
              ["position": ["type": "string"]], required: ["position"]),
         tool("play_animation", "Play one of the character's Spine animations by exact name (see list_animations). Names starting with emoji_ change the facial expression, talk_ move the mouth, anything else is a full-body action.",
              ["name": ["type": "string"]], required: ["name"]),

@@ -58,6 +58,7 @@ final class Live2DDirector: CompanionRig {
     var seatPoint: CGPoint { CGPoint(x: awakeRect.midX, y: awakeRect.minY) }
     var sitTop: CGFloat { awakeRect.maxY }
     var canPerch: Bool { false }
+    var walksWhenMoving: Bool { true }
     var effectivePosture: Posture { Posture() }
     func applyPosture(_ p: Posture) {}
 

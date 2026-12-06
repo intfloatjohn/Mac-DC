@@ -62,6 +62,8 @@ protocol CompanionRig: AnyObject {
     func stopTalking()
     func poke()
     func play(_ name: String) -> Bool
+    /// True if the character walks to a new spot; false = it fades out and reappears there.
+    var walksWhenMoving: Bool { get }
     func startWalk(toLeft: Bool)
     func endWalk(toLeft: Bool)
     func sit()

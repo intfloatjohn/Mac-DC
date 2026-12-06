@@ -144,6 +144,22 @@ final class CompanionWindow: NSWindow {
         setOrigin(NSPoint(x: x, y: frame.origin.y), animated: true, walk: true, completion: completion)
     }
 
+    /// Fades out, moves, fades back in. `midpoint` runs while she is invisible (e.g. to change pose).
+    func teleport(to origin: NSPoint, midpoint: (() -> Void)? = nil, completion: (() -> Void)? = nil) {
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.25
+            animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            guard let self else { return }
+            self.setFrame(NSRect(origin: origin, size: self.frame.size), display: true)
+            midpoint?()
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.3
+                self.animator().alphaValue = 1
+            }, completionHandler: { completion?() })
+        })
+    }
+
     /// Plain eased move without the walk cycle (hopping up, falling down).
     func glide(to origin: NSPoint, duration: TimeInterval, timing: CAMediaTimingFunctionName, completion: @escaping () -> Void) {
         let target = NSRect(origin: origin, size: frame.size)
@@ -249,6 +265,7 @@ final class CompanionWindow: NSWindow {
         let distance = hypot(dx, origin.y - frame.origin.y)
         guard animated, distance > 4 else { setFrame(target, display: true); completion?(); return }
 
+        if walk && !director.walksWhenMoving { teleport(to: origin, completion: completion); return }
         let duration = walk ? max(0.8, Double(distance) / 260) : 0.3
         let toLeft = dx < 0
         if walk { director.startWalk(toLeft: toLeft) }

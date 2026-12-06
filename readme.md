@@ -1,6 +1,6 @@
 # Mac-DC
 
-**Mac-DC** (Mac Desktop Companion) is a native macOS desktop companion (Swift, AppKit, Metal) that lives on your screen. It renders **Spine** and **Live2D** characters, talks through a speech bubble driven by any OpenAI-compatible LLM (DeepSeek, OpenAI, Ollama…), and can walk around, sit on top of your windows, sleep at night, react to the app you're using, play music and run approved shell commands.
+**Mac-DC** (Mac Desktop Companion) is a native macOS desktop companion (Swift, AppKit, Metal) that lives on your screen. It renders **Spine** and **Live2D** characters, talks through a speech bubble driven by any OpenAI-compatible LLM (DeepSeek, OpenAI, Ollama…), and can move around, sit on top of your windows, sleep at night, react to the app you're using, play music and run approved shell commands.
 
 > **Characters are not included.** The repository contains only code. On first launch you can download Live2D (it comes with free sample characters) or import your own Spine/Live2D model. See [Characters](#characters).
 
@@ -70,10 +70,10 @@ Both download `CubismSdkForNative-5-r.4.1.zip` from live2d.com, verify its SHA-2
 ## Features
 
 - **Rendering**: own Metal renderers on the official runtimes: [spine-c 4.2](https://github.com/EsotericSoftware/spine-runtimes) (meshes, clipping, blend modes, physics) and the Cubism Core + Framework (render order, clipping and inverted masks, multiply/screen colours, blend modes). Transparent click-through window: only the character itself takes clicks.
-- **AI agent** with tools: `say` (paced dialogue with moods), `ask_user` (input box and choice buttons in the bubble), `pause`, `hide_bubble`, `get_time`, `set_reminder`, `get_active_window`, `move_to` (walks there), `play_animation` / `list_animations`, music, and `run_command` (only after you approve the exact command). It always knows the date and time, its own state and schedule.
+- **AI agent** with tools: `say` (paced dialogue with moods), `ask_user` (input box and choice buttons in the bubble), `pause`, `hide_bubble`, `get_time`, `set_reminder`, `get_active_window`, `move_to` (moves there), `play_animation` / `list_animations`, music, and `run_command` (only after you approve the exact command). It always knows the date and time, its own state and schedule.
 - **Proactive loop**: checks in on an interval you choose and stays silent when there's nothing natural to say.
-- **Life**: idle fidgets, wandering, click reactions; sleep and rest hours; daylight tint (warm at dawn/dusk, blue at night).
-- **Sitting on windows** (Lilith): walks over, hops onto the front window's top edge, rides along when you move it, hops to the next window, falls off if it closes. Live2D and imported Spine characters stay on the desktop.
+- **Life**: idle fidgets, wandering, click reactions; Lilith moves by fading out and reappearing (her walk animations belong to her hide routine), imported Spine models use their `walk` animation, Live2D models waddle; sleep and rest hours; daylight tint (warm at dawn/dusk, blue at night).
+- **Sitting on windows** (Lilith): appears on the front window's top edge, rides along when you move it, hops to the next window, falls off if it closes. Live2D and imported Spine characters stay on the desktop.
 - **Awareness** (off by default): sees the frontmost app (optionally the window title) and can comment when you switch apps; ignore list. When on, that information is sent to your AI model.
 
 ## Settings (menu bar ✦ → Settings…, ⌘,)

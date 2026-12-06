@@ -103,6 +103,7 @@ final class Perch {
             guard let self, self.generation == gen else { return }
             guard let g = ActiveWindow.geometry(id: target.id) else { self.abort(); return }
             let origin = self.window.perchOrigin(edge: self.edgePoint(g.frame))
+            if !self.window.director.walksWhenMoving { self.appear(at: origin, gen: gen); return }
             self.window.walk(toOriginX: origin.x) { [weak self] in
                 guard let self, self.generation == gen else { return }
                 self.hop(gen)
@@ -129,13 +130,24 @@ final class Perch {
         follow?.invalidate()
         targetID = target.id
         fraction = CGFloat.random(in: 0.15...0.85)
+        let origin = window.perchOrigin(edge: edgePoint(target.frame))
+        if !window.director.walksWhenMoving { appear(at: origin, gen: gen); return }
         phase = .hopping
         window.director.standUp()
-        let origin = window.perchOrigin(edge: edgePoint(target.frame))
         window.glide(to: origin, duration: 0.6, timing: .easeInEaseOut) { [weak self] in
             guard let self, self.generation == gen else { return }
             guard let g = ActiveWindow.geometry(id: target.id), self.eligible(g.frame) else { self.fall(); return }
             self.window.director.sit()
+            self.phase = .sitting
+            self.startFollowing(gen)
+        }
+    }
+
+    /// Fade out where she is and fade in already sitting on the window.
+    private func appear(at origin: NSPoint, gen: Int) {
+        phase = .hopping
+        window.teleport(to: origin, midpoint: { [weak self] in self?.window.director.sit() }) { [weak self] in
+            guard let self, self.generation == gen else { return }
             self.phase = .sitting
             self.startFollowing(gen)
         }
