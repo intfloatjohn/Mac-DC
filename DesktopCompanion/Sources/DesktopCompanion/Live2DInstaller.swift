@@ -131,7 +131,7 @@ enum Live2DInstaller {
     }
 
     private static var runningConfiguration: String {
-        URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath().path.contains("/release/") ? "release" : "debug"
+        URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath().path.lowercased().contains("/release/") ? "release" : "debug"
     }
 
     private static func relaunch(package: URL) {
